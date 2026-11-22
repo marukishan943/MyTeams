@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import type { AppRole, ModuleVisibilityConfig, RolePermissions } from '../types/crm';
+import type { AppRole, ModuleVisibilityConfig, PurchaseActions, PurchaseSection, RoleModulePermission, RolePermissions } from '../types/crm';
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
   admin: {
@@ -21,6 +21,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     pms: false,
     payroll: false,
     users: { enabled: true, add: true, edit: true, delete: true },
+    purchases: { enabled: true, add: true, edit: true, delete: true },
   },
   manager: {
     location_tracking: false,
@@ -41,6 +42,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     pms: false,
     payroll: false,
     users: { enabled: false, add: false, edit: false, delete: false },
+    purchases: { enabled: true, add: true, edit: true, delete: false },
   },
   staff: {
     location_tracking: true,
@@ -61,8 +63,50 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
     pms: false,
     payroll: false,
     users: { enabled: false, add: false, edit: false, delete: false },
+    purchases: { enabled: false, add: false, edit: false, delete: false },
   },
 };
+
+/** Permissions of the signed-in user's role (Settings → Roles), matched by role name, then by access level. */
+export function findRolePermissions(roles: AppRole[], roleName?: string, fallback: 'admin' | 'manager' | 'staff' = 'staff'): RolePermissions {
+  const n = (roleName || '').trim().toLowerCase();
+  const role =
+    roles.find((r) => r.name.trim().toLowerCase() === n) ||
+    roles.find((r) => String(r.access || '').trim().toLowerCase() === n) ||
+    roles.find((r) => r.name.trim().toLowerCase() === fallback);
+  return role?.permissions || DEFAULT_ROLE_PERMISSIONS[fallback];
+}
+
+/** Purchase permission of a role; roles saved before the Purchase module get the default for their level. */
+export function purchasePermission(p: RolePermissions, level: 'admin' | 'manager' | 'staff') {
+  return p.purchases || DEFAULT_ROLE_PERMISSIONS[level].purchases || { enabled: false };
+}
+
+export const PURCHASE_SECTIONS: { id: PurchaseSection; label: string }[] = [
+  { id: 'vendors', label: 'Vendors' },
+  { id: 'bills', label: 'Purchase Bills' },
+  { id: 'payments', label: 'Vendor Payments' },
+  { id: 'stock', label: 'Stock Out' },
+  { id: 'inventory', label: 'Inventory' },
+];
+
+/**
+ * View / Add / Edit / Delete of each Purchase part. A part without its own setting follows the module's
+ * enabled / add / edit / delete, so roles saved earlier keep the access they had.
+ */
+export function purchaseSections(perm: RoleModulePermission | undefined): Record<PurchaseSection, PurchaseActions> {
+  const base: PurchaseActions = { view: !!perm?.enabled, add: !!perm?.add, edit: !!perm?.edit, delete: !!perm?.delete };
+  const pick = (s: PurchaseSection): PurchaseActions => {
+    const x = perm?.sections?.[s];
+    if (!x) return base;
+    const view = x.view ?? base.view;
+    return { view, add: view && !!x.add, edit: view && !!x.edit, delete: view && !!x.delete };
+  };
+  return { vendors: pick('vendors'), bills: pick('bills'), payments: pick('payments'), stock: pick('stock'), inventory: pick('inventory') };
+}
+
+/** true when at least one Purchase part may be opened (decides if the Purchase menu is shown) */
+export const canSeeAnyPurchase = (perm: RoleModulePermission | undefined) => Object.values(purchaseSections(perm)).some((s) => s.view);
 
 export const DEFAULT_ROLES: AppRole[] = [
   {
@@ -158,7 +202,17 @@ export const roleService = {
           is_system: r.is_system,
           updated_at: new Date().toISOString(),
         }));
-        await supabase.from('roles').upsert(rows, { onConflict: 'name' });
+        // role names are unique per company; company_id defaults to the signed-in user's company.
+        // Saved roles (with an id) and brand-new roles (no id) go in separate batches: a mixed batch is rejected (400)
+        // and a new role would then only exist in this browser.
+        const saved = rows.filter((r) => r.id);
+        // no `id` key at all (an empty key is sent as null and breaks the NOT NULL id)
+        const fresh = rows.filter((r) => !r.id).map(({ id: _id, ...rest }) => rest);
+        for (const batch of [saved, fresh]) {
+          if (!batch.length) continue;
+          const { error } = await supabase.from('roles').upsert(batch, { onConflict: 'company_id,name' });
+          if (error) console.warn('Could not save roles:', error.message);
+        }
       } catch (_) {
         // ignore
       }

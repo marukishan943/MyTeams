@@ -129,6 +129,8 @@ class LeadRepositoryImpl implements LeadRepository {
             thisMonth.where((l) => l.stage == LeadStage.contacted).length,
         proposalSentCount:
             thisMonth.where((l) => l.stage == LeadStage.proposalSent).length,
+        sampleSentCount:
+            thisMonth.where((l) => l.stage == LeadStage.sampleSent).length,
         disqualifiedCount:
             thisMonth.where((l) => l.stage == LeadStage.disqualified).length,
         convertedCount:

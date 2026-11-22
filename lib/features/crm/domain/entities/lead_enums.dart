@@ -33,10 +33,12 @@ enum LeadSource {
   }
 }
 
+// Keys match public.lead_stages.key (migrated from UpTeams)
 enum LeadStage {
   newLead,
   contacted,
   proposalSent,
+  sampleSent,
   disqualified,
   converted;
 
@@ -48,6 +50,8 @@ enum LeadStage {
         return 'Contacted';
       case LeadStage.proposalSent:
         return 'Proposal Sent';
+      case LeadStage.sampleSent:
+        return 'SAMPLE SENT';
       case LeadStage.disqualified:
         return 'Disqualified';
       case LeadStage.converted:
@@ -63,6 +67,8 @@ enum LeadStage {
         return const Color(0xFFF9A825);
       case LeadStage.proposalSent:
         return const Color(0xFF0097A7);
+      case LeadStage.sampleSent:
+        return const Color(0xFF28A745);
       case LeadStage.disqualified:
         return const Color(0xFFE53935);
       case LeadStage.converted:
@@ -78,6 +84,8 @@ enum LeadStage {
         return const Color(0xFFFFF9C4);
       case LeadStage.proposalSent:
         return const Color(0xFFE0F7FA);
+      case LeadStage.sampleSent:
+        return const Color(0xFFE8F5E9);
       case LeadStage.disqualified:
         return const Color(0xFFFFEBEE);
       case LeadStage.converted:

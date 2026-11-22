@@ -1,8 +1,7 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useMemo } from 'react';
 import {
   Search,
   Plus,
-  Send,
   MoreHorizontal,
   Edit2,
   Trash2,
@@ -14,82 +13,78 @@ import {
   Tag,
   User as UserIcon,
   Download,
+  Upload,
   ShieldAlert,
   ChevronLeft,
   ChevronRight,
+  MessageCircle,
+  Mail,
+  UserCheck,
+  X,
+  Star,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import type { Lead } from '../../types/crm';
+import type { CrmConfig, Lead } from '../../types/crm';
 import { ConvertLeadModal } from './ConvertLeadModal';
+import { SendMessageModal, type MessageTarget } from './SendMessageModal';
+import { ImportLeadsModal } from './ImportLeadsModal';
 
+import { confirmDialog } from '../common/confirmDialog';
+import { TotalsStrip } from '../common/TotalsStrip';
 interface LeadsListProps {
   leads: Lead[];
+  config: CrmConfig;
   onOpenAdd: () => void;
   onOpenEdit: (lead: Lead) => void;
   onOpenDetail: (lead: Lead) => void;
   onDelete: (id: string) => void;
+  onBulkDelete: (ids: string[]) => Promise<void>;
+  onBulkAssign: (ids: string[], staffName: string) => Promise<void>;
+  onImport: (rows: Partial<Lead>[]) => Promise<number>;
+  onRefresh: () => void;
+  isRefreshing?: boolean;
   onConvertToCustomer?: (lead: Lead) => Promise<void> | void;
   staffList: string[];
 }
 
-interface StageTabConfig {
-  id: string;
-  label: string;
-  borderInactive: string;
-  textInactive: string;
-  bgActive: string;
-}
+// ── Columns (UpTeams list columns + optional extras) ──
+type ColumnKey =
+  | 'date' | 'lead_number' | 'name' | 'company' | 'phone' | 'email' | 'title' | 'note' | 'city' | 'stage' | 'staff'
+  | 'source' | 'rating' | 'value' | 'area' | 'state' | 'created_by' | 'created_at';
 
-const STAGE_TABS: StageTabConfig[] = [
-  {
-    id: 'all',
-    label: 'All',
-    borderInactive: 'border-blue-500',
-    textInactive: 'text-blue-600',
-    bgActive: 'bg-[#2979ff] text-white',
-  },
-  {
-    id: 'newLead',
-    label: 'New',
-    borderInactive: 'border-[#2196f3]',
-    textInactive: 'text-[#2196f3]',
-    bgActive: 'bg-[#2196f3] text-white',
-  },
-  {
-    id: 'contacted',
-    label: 'Contacted',
-    borderInactive: 'border-[#ff9800]',
-    textInactive: 'text-[#ff9800]',
-    bgActive: 'bg-[#1a237e] text-white',
-  },
-  {
-    id: 'proposalSent',
-    label: 'Proposal Sent',
-    borderInactive: 'border-[#00bcd4]',
-    textInactive: 'text-[#00bcd4]',
-    bgActive: 'bg-[#00bcd4] text-white',
-  },
-  {
-    id: 'sampleSent',
-    label: 'SAMPLE SENT',
-    borderInactive: 'border-[#4caf50]',
-    textInactive: 'text-[#4caf50]',
-    bgActive: 'bg-[#4caf50] text-white',
-  },
-  {
-    id: 'disqualified',
-    label: 'Disqualified',
-    borderInactive: 'border-[#f44336]',
-    textInactive: 'text-[#f44336]',
-    bgActive: 'bg-[#f44336] text-white',
-  },
-  {
-    id: 'converted',
-    label: 'Converted',
-    borderInactive: 'border-[#4caf50]',
-    textInactive: 'text-[#4caf50]',
-    bgActive: 'bg-[#4caf50] text-white',
-  },
+const COLUMNS: { key: ColumnKey; label: string; defaultVisible: boolean }[] = [
+  { key: 'date', label: 'Date', defaultVisible: true },
+  { key: 'lead_number', label: 'ID', defaultVisible: true },
+  { key: 'name', label: 'Name', defaultVisible: true },
+  { key: 'company', label: 'Company', defaultVisible: true },
+  { key: 'phone', label: 'Phone', defaultVisible: true },
+  { key: 'email', label: 'Email', defaultVisible: true },
+  { key: 'title', label: 'Title', defaultVisible: true },
+  { key: 'note', label: 'Note', defaultVisible: true },
+  { key: 'city', label: 'City', defaultVisible: true },
+  { key: 'stage', label: 'Stage', defaultVisible: true },
+  { key: 'staff', label: 'Staff', defaultVisible: true },
+  { key: 'source', label: 'Source', defaultVisible: false },
+  { key: 'rating', label: 'Rating', defaultVisible: false },
+  { key: 'value', label: 'Value (₹)', defaultVisible: false },
+  { key: 'area', label: 'Area', defaultVisible: false },
+  { key: 'state', label: 'State', defaultVisible: false },
+  { key: 'created_by', label: 'Created By', defaultVisible: false },
+  { key: 'created_at', label: 'Created At', defaultVisible: false },
+];
+
+const COLS_STORAGE_KEY = 'myteams_leads_columns';
+
+type DatePreset = 'all' | 'today' | 'yesterday' | 'last7' | 'last30' | 'thisMonth' | 'lastMonth' | 'custom';
+const DATE_PRESETS: { id: DatePreset; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'today', label: 'Today' },
+  { id: 'yesterday', label: 'Yesterday' },
+  { id: 'last7', label: 'Last 7 Days' },
+  { id: 'last30', label: 'Last 30 Days' },
+  { id: 'thisMonth', label: 'This Month' },
+  { id: 'lastMonth', label: 'Last Month' },
+  { id: 'custom', label: 'Custom Range' },
 ];
 
 function getInitials(name?: string): string {
@@ -99,21 +94,54 @@ function getInitials(name?: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
-function formatDate(dateStr?: string): string {
+const leadDate = (l: Lead) => l.date || l.created_at;
+
+function formatListDate(dateStr?: string): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
+  const sameYear = d.getFullYear() === new Date().getFullYear();
+  return d
+    .toLocaleDateString('en-GB', { day: '2-digit', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) })
+    .replace(',', '');
+}
+
+function startOfDay(d: Date) {
+  const x = new Date(d);
+  x.setHours(0, 0, 0, 0);
+  return x;
+}
+
+function dateRange(preset: DatePreset, from: string, to: string): [number, number] | null {
   const now = new Date();
-  const diff = now.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0);
-  const daysDiff = Math.round(diff / 86400000);
-  if (daysDiff === 0) return 'TODAY';
-  if (daysDiff === 1) return 'YESTERDAY';
-  if (daysDiff < 7) return `${daysDiff} DAYS AGO`;
-  return new Date(dateStr)
-    .toLocaleDateString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-    })
-    .toUpperCase();
+  const today = startOfDay(now).getTime();
+  const day = 86400000;
+  switch (preset) {
+    case 'today':
+      return [today, today + day];
+    case 'yesterday':
+      return [today - day, today];
+    case 'last7':
+      return [today - 6 * day, today + day];
+    case 'last30':
+      return [today - 29 * day, today + day];
+    case 'thisMonth':
+      return [new Date(now.getFullYear(), now.getMonth(), 1).getTime(), today + day];
+    case 'lastMonth':
+      return [new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime(), new Date(now.getFullYear(), now.getMonth(), 1).getTime()];
+    case 'custom': {
+      const f = from ? startOfDay(new Date(from)).getTime() : -Infinity;
+      const t = to ? startOfDay(new Date(to)).getTime() + day : Infinity;
+      return [f, t];
+    }
+    default:
+      return null;
+  }
+}
+
+function hexToRgba(hex: string, alpha: number) {
+  const h = hex.replace('#', '');
+  const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
+  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }
 
 // Dropdown menu for each row's "..." button
@@ -122,24 +150,42 @@ function RowActionsMenu({
   onOpenEdit,
   onDelete,
   onStartConvert,
+  onWhatsApp,
+  onEmail,
 }: {
   lead: Lead;
   onOpenEdit: (lead: Lead) => void;
   onDelete: (id: string) => void;
   onStartConvert: (lead: Lead) => void;
+  onWhatsApp: (lead: Lead) => void;
+  onEmail: (lead: Lead) => void;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
     if (open) document.addEventListener('mousedown', handler);
     return () => document.removeEventListener('mousedown', handler);
   }, [open]);
+
+  const item = (icon: React.ReactNode, label: string, action: () => void, danger = false) => (
+    <button
+      onClick={(e) => {
+        e.stopPropagation();
+        setOpen(false);
+        action();
+      }}
+      className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 cursor-pointer ${
+        danger ? 'hover:bg-rose-50 hover:text-rose-600' : 'hover:bg-gray-50'
+      }`}
+    >
+      {icon}
+      <span>{label}</span>
+    </button>
+  );
 
   return (
     <div className="relative" ref={ref}>
@@ -154,46 +200,14 @@ function RowActionsMenu({
         <MoreHorizontal className="w-4 h-4 text-[#1a237e]" />
       </button>
       {open && (
-        <div className="absolute right-0 top-8 z-50 w-48 bg-white rounded-md shadow-xl border border-gray-200 py-1.5 text-xs">
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-              onOpenEdit(lead);
-            }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            <Edit2 className="w-4 h-4 text-[#1a237e]" />
-            <span>Edit</span>
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-              onStartConvert(lead);
-            }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            <CornerUpRight className="w-4 h-4 text-[#1a237e]" />
-            <span>Convert to Customer</span>
-          </button>
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-              if (
-                window.confirm(
-                  `Delete lead #${lead.lead_number} (${lead.name})?`
-                )
-              ) {
-                onDelete(lead.id);
-              }
-            }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-rose-50 hover:text-rose-600 cursor-pointer"
-          >
-            <Trash2 className="w-4 h-4 text-[#1a237e]" />
-            <span>Delete</span>
-          </button>
+        <div className="absolute right-0 top-8 z-50 w-52 bg-white rounded-md shadow-xl border border-gray-200 py-1.5 text-xs">
+          {item(<MessageCircle className="w-4 h-4 text-emerald-600" />, 'Whatsapp', () => onWhatsApp(lead))}
+          {item(<Mail className="w-4 h-4 text-[#1a237e]" />, 'Email', () => onEmail(lead))}
+          {item(<Edit2 className="w-4 h-4 text-[#1a237e]" />, 'Edit', () => onOpenEdit(lead))}
+          {item(<CornerUpRight className="w-4 h-4 text-[#1a237e]" />, 'Convert to Customer', () => onStartConvert(lead))}
+          {item(<Trash2 className="w-4 h-4 text-[#1a237e]" />, 'Delete', async () => {
+            if ((await confirmDialog(`Delete lead #${lead.lead_number} (${lead.name})?`))) onDelete(lead.id);
+          }, true)}
         </div>
       )}
     </div>
@@ -201,115 +215,239 @@ function RowActionsMenu({
 }
 
 function getPageNumbers(current: number, total: number): (number | string)[] {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
-  }
-  if (current <= 4) {
-    return [1, 2, 3, 4, 5, '...', total];
-  }
-  if (current >= total - 3) {
-    return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
-  }
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  if (current <= 4) return [1, 2, 3, 4, 5, '...', total];
+  if (current >= total - 3) return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
   return [1, '...', current - 1, current, current + 1, '...', total];
 }
 
 export const LeadsList: React.FC<LeadsListProps> = ({
   leads,
+  config,
   onOpenAdd,
   onOpenEdit,
   onOpenDetail,
   onDelete,
+  onBulkDelete,
+  onBulkAssign,
+  onImport,
+  onRefresh,
+  isRefreshing,
   onConvertToCustomer,
   staffList,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [stageFilter, setStageFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [showDateMenu, setShowDateMenu] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [adv, setAdv] = useState({ city: '', state: '', title: '', minRating: 0, campaign: '' });
+  const [sort, setSort] = useState<{ key: ColumnKey; dir: 'asc' | 'desc' }>({ key: 'date', dir: 'desc' });
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [showColumns, setShowColumns] = useState(false);
+  const [visibleCols, setVisibleCols] = useState<Set<ColumnKey>>(() => {
+    try {
+      const saved = localStorage.getItem(COLS_STORAGE_KEY);
+      if (saved) return new Set(JSON.parse(saved) as ColumnKey[]);
+    } catch (_) {
+      /* ignore */
+    }
+    return new Set(COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key));
+  });
+  const [assignOpen, setAssignOpen] = useState(false);
+  const [assignStaff, setAssignStaff] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [message, setMessage] = useState<{ channel: 'whatsapp' | 'email'; target: MessageTarget } | null>(null);
 
-  // State for Convert to Customer confirmation dialogue
   const [leadToConvert, setLeadToConvert] = useState<Lead | null>(null);
   const [isConverting, setIsConverting] = useState(false);
 
-  // Stage counts
-  const stageCounts = STAGE_TABS.reduce<Record<string, number>>((acc, tab) => {
-    if (tab.id === 'all') {
-      acc['all'] = leads.length;
-    } else {
-      acc[tab.id] = leads.filter((l) => l.stage === tab.id).length;
+  const stageByKey = useMemo(() => {
+    const m: Record<string, CrmConfig['stages'][number]> = {};
+    config.stages.forEach((s) => (m[s.key] = s));
+    return m;
+  }, [config.stages]);
+  const sourceName = (key: string) => config.sources.find((s) => s.key === key)?.name || key || '—';
+  const stageName = (key: string) => stageByKey[key]?.name || key;
+  const sortedStages = useMemo(() => [...config.stages].sort((a, b) => a.order_no - b.order_no), [config.stages]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(COLS_STORAGE_KEY, JSON.stringify([...visibleCols]));
+    } catch (_) {
+      /* ignore */
     }
+  }, [visibleCols]);
+
+  const resetPage = () => setCurrentPage(1);
+
+  // Everything except the stage tab (used for tab counts, like UpTeams)
+  const baseFiltered = useMemo(() => {
+    const term = searchTerm.trim().toLowerCase();
+    const range = dateRange(datePreset, dateFrom, dateTo);
+    return leads.filter((lead) => {
+      if (term) {
+        const hay = [
+          lead.name, lead.company, lead.phone, lead.lead_number, lead.email, lead.title, lead.note,
+          lead.city, lead.state, lead.area, lead.staff_name,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        if (!hay.includes(term)) return false;
+      }
+      if (statusFilter !== 'all') {
+        const closed = stageByKey[lead.stage]?.status === 'closed';
+        if (statusFilter === 'open' ? closed : !closed) return false;
+      }
+      if (sourceFilter !== 'all' && lead.source !== sourceFilter) return false;
+      if (staffFilter !== 'all' && (lead.staff_name || '') !== staffFilter) return false;
+      if (range) {
+        const t = new Date(leadDate(lead)).getTime();
+        if (t < range[0] || t >= range[1]) return false;
+      }
+      if (adv.city && !(lead.city || '').toLowerCase().includes(adv.city.toLowerCase())) return false;
+      if (adv.state && !(lead.state || '').toLowerCase().includes(adv.state.toLowerCase())) return false;
+      if (adv.title && !(lead.title || '').toLowerCase().includes(adv.title.toLowerCase())) return false;
+      if (adv.campaign && (lead.campaign || '') !== adv.campaign) return false;
+      if (adv.minRating && (lead.rating || 0) < adv.minRating) return false;
+      return true;
+    });
+  }, [leads, searchTerm, statusFilter, sourceFilter, staffFilter, datePreset, dateFrom, dateTo, adv, stageByKey]);
+
+  const stageCounts = useMemo(() => {
+    const acc: Record<string, number> = { all: baseFiltered.length };
+    baseFiltered.forEach((l) => (acc[l.stage] = (acc[l.stage] || 0) + 1));
     return acc;
-  }, {});
+  }, [baseFiltered]);
 
-  // Filter leads
-  const filteredLeads = leads.filter((lead) => {
-    const matchesSearch =
-      lead.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (lead.company &&
-        lead.company.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      lead.phone.includes(searchTerm) ||
-      lead.lead_number.includes(searchTerm) ||
-      (lead.email &&
-        lead.email.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (lead.title &&
-        lead.title.toLowerCase().includes(searchTerm.toLowerCase()));
-
-    const matchesStage = stageFilter === 'all' || lead.stage === stageFilter;
-    const matchesSource =
-      sourceFilter === 'all' || lead.source === sourceFilter;
-    const matchesStaff =
-      staffFilter === 'all' || lead.staff_name === staffFilter;
-
-    return matchesSearch && matchesStage && matchesSource && matchesStaff;
-  });
+  const filteredLeads = useMemo(() => {
+    const list = stageFilter === 'all' ? baseFiltered : baseFiltered.filter((l) => l.stage === stageFilter);
+    const val = (l: Lead): string | number => {
+      switch (sort.key) {
+        case 'date':
+          return new Date(leadDate(l)).getTime() || 0;
+        case 'created_at':
+          return new Date(l.created_at).getTime() || 0;
+        case 'lead_number':
+          return parseInt(l.lead_number, 10) || 0;
+        case 'rating':
+          return l.rating || 0;
+        case 'value':
+          return Number(l.value) || 0;
+        case 'stage':
+          return stageByKey[l.stage]?.order_no ?? 0;
+        case 'staff':
+          return (l.staff_name || '').toLowerCase();
+        case 'created_by':
+          return (l.created_by_name || '').toLowerCase();
+        case 'source':
+          return sourceName(l.source).toLowerCase();
+        default:
+          return String((l as unknown as Record<string, unknown>)[sort.key] ?? '').toLowerCase();
+      }
+    };
+    return [...list].sort((a, b) => {
+      const va = val(a);
+      const vb = val(b);
+      let cmp = va < vb ? -1 : va > vb ? 1 : 0;
+      if (cmp === 0 && sort.key === 'date') cmp = (parseInt(a.lead_number, 10) || 0) - (parseInt(b.lead_number, 10) || 0);
+      return sort.dir === 'asc' ? cmp : -cmp;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [baseFiltered, stageFilter, sort, stageByKey]);
 
   const totalPages = Math.ceil(filteredLeads.length / itemsPerPage) || 1;
-  const paginatedLeads = filteredLeads.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  const safePage = Math.min(currentPage, totalPages);
+  const paginatedLeads = filteredLeads.slice((safePage - 1) * itemsPerPage, safePage * itemsPerPage);
+
+  const allOnPageSelected = paginatedLeads.length > 0 && paginatedLeads.every((l) => selected.has(l.id));
+  const toggleSelectPage = () => {
+    const next = new Set(selected);
+    if (allOnPageSelected) paginatedLeads.forEach((l) => next.delete(l.id));
+    else paginatedLeads.forEach((l) => next.add(l.id));
+    setSelected(next);
+  };
+  const toggleSelect = (id: string) => {
+    const next = new Set(selected);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    setSelected(next);
+  };
+
+  const toggleSort = (key: ColumnKey) => {
+    setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'date' || key === 'created_at' || key === 'lead_number' ? 'desc' : 'asc' }));
+  };
+
+  const activeFilterCount =
+    (statusFilter !== 'all' ? 1 : 0) + (sourceFilter !== 'all' ? 1 : 0) + (staffFilter !== 'all' ? 1 : 0) +
+    (datePreset !== 'all' ? 1 : 0) + Object.values(adv).filter((v) => v !== '' && v !== 0).length;
+
+  const clearFilters = () => {
+    setSearchTerm('');
+    setStatusFilter('all');
+    setSourceFilter('all');
+    setStaffFilter('all');
+    setDatePreset('all');
+    setDateFrom('');
+    setDateTo('');
+    setAdv({ city: '', state: '', title: '', minRating: 0, campaign: '' });
+    resetPage();
+  };
 
   const handleDownloadAll = () => {
     if (filteredLeads.length === 0) {
       alert('No leads available to download.');
       return;
     }
-
     const exportRows = filteredLeads.map((lead) => ({
+      Date: new Date(leadDate(lead)).toLocaleDateString('en-GB'),
       ID: lead.lead_number || '',
       Name: lead.name || '',
-      Location: [lead.city, lead.state].filter(Boolean).join(', ') || ' ',
-      Area: lead.address || lead.territory || '',
-      REFERANCE: (lead.source || '').toUpperCase(),
-      Category:
-        STAGE_TABS.find((t) => t.id === lead.stage)?.label || lead.stage || '',
-      Active: !lead.is_closed ? 'Yes' : 'No',
-      Staff: lead.staff_name || '',
+      Company: lead.company || '',
       Phone: lead.phone || '',
       Email: lead.email || '',
-      Company: lead.company || '',
+      Title: lead.title || '',
+      Note: lead.note || '',
+      Source: sourceName(lead.source),
+      Stage: stageName(lead.stage),
+      Status: stageByKey[lead.stage]?.status === 'closed' ? 'Closed' : 'Open',
+      Rating: lead.rating || 0,
+      Value: lead.value ?? '',
+      Staff: lead.staff_name || '',
+      Website: lead.website || '',
+      GST: lead.gst || '',
+      Street: lead.street || '',
+      Area: lead.area || '',
+      City: lead.city || '',
+      State: lead.state || '',
+      Pincode: lead.pincode || '',
+      Country: lead.country || '',
+      Location: lead.lat_long || '',
+      'Created By': lead.created_by_name || '',
+      'Created At': new Date(lead.created_at).toLocaleString('en-GB'),
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(exportRows);
-
-    // Auto-fit column widths
     const columnKeys = Object.keys(exportRows[0] || {});
     worksheet['!cols'] = columnKeys.map((key) => {
       let maxLen = key.length;
       for (const row of exportRows) {
-        const val = String((row as Record<string, unknown>)[key] || '');
-        if (val.length > maxLen) {
-          maxLen = Math.min(val.length, 60);
-        }
+        const v = String((row as Record<string, unknown>)[key] ?? '');
+        if (v.length > maxLen) maxLen = Math.min(v.length, 60);
       }
       return { wch: Math.max(maxLen + 3, 10) };
     });
-
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Leads');
-
     XLSX.writeFile(workbook, 'Leads.xlsx');
   };
 
@@ -324,65 +462,142 @@ export const LeadsList: React.FC<LeadsListProps> = ({
     }
   };
 
-  const getStagePill = (stage: Lead['stage']) => {
-    switch (stage) {
-      case 'disqualified':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-rose-50 text-rose-600 border border-rose-200">
-            <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0" />
-            <span>Disqualified</span>
-          </span>
-        );
-      case 'contacted':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-600 border border-amber-200">
-            <span className="w-2 h-2 rounded-full bg-amber-500 shrink-0" />
-            <span>Contacted</span>
-          </span>
-        );
-      case 'converted':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-600 border border-emerald-200">
-            <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
-            <span>Converted</span>
-          </span>
-        );
-      case 'proposalSent':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-cyan-50 text-cyan-600 border border-cyan-200">
-            <span className="w-2 h-2 rounded-full bg-cyan-500 shrink-0" />
-            <span>Proposal Sent</span>
-          </span>
-        );
-      case 'sampleSent':
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-teal-50 text-teal-600 border border-teal-200">
-            <span className="w-2 h-2 rounded-full bg-teal-500 shrink-0" />
-            <span>Sample Sent</span>
-          </span>
-        );
-      case 'newLead':
-      default:
-        return (
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-600 border border-blue-200">
-            <span className="w-2 h-2 rounded-full bg-blue-500 shrink-0" />
-            <span>New Lead</span>
-          </span>
-        );
+  const openMessage = (channel: 'whatsapp' | 'email', lead: Lead) =>
+    setMessage({
+      channel,
+      target: {
+        name: lead.name,
+        company: lead.company,
+        phone: lead.phone,
+        email: lead.email,
+        staffName: lead.staff_name,
+        id: lead.lead_number,
+        stage: stageName(lead.stage),
+      },
+    });
+
+  const runBulkDelete = async () => {
+    if (!(await confirmDialog(`Are you sure want to delete (${selected.size}) Leads?`))) return;
+    setBulkBusy(true);
+    try {
+      await onBulkDelete([...selected]);
+      setSelected(new Set());
+    } finally {
+      setBulkBusy(false);
     }
   };
 
+  const runBulkAssign = async () => {
+    if (!assignStaff) return;
+    setBulkBusy(true);
+    try {
+      await onBulkAssign([...selected], assignStaff);
+      setSelected(new Set());
+      setAssignOpen(false);
+      setAssignStaff('');
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  const StagePill = ({ stage }: { stage: string }) => {
+    const cfg = stageByKey[stage];
+    const color = cfg?.color || '#6b7280';
+    return (
+      <span
+        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold border"
+        style={{ backgroundColor: hexToRgba(color, 0.08), color, borderColor: hexToRgba(color, 0.35) }}
+      >
+        <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: color }} />
+        <span>{cfg?.name || stage}</span>
+      </span>
+    );
+  };
+
+  const isVisible = (k: ColumnKey) => visibleCols.has(k);
+  const visibleColumnDefs = COLUMNS.filter((c) => isVisible(c.key));
+
+  const renderCell = (lead: Lead, key: ColumnKey) => {
+    switch (key) {
+      case 'date':
+        return <span className="text-gray-700 font-medium text-xs uppercase whitespace-nowrap">{formatListDate(leadDate(lead))}</span>;
+      case 'lead_number':
+        return <span className="text-[#1a237e] font-bold font-mono text-sm">{lead.lead_number}</span>;
+      case 'name':
+        return <span className="font-semibold text-gray-800 text-xs uppercase tracking-tight block max-w-48 truncate" title={lead.name}>{lead.name}</span>;
+      case 'company':
+        return <span className="text-gray-700 text-xs block max-w-48 truncate" title={lead.company}>{lead.company || '—'}</span>;
+      case 'phone':
+        return <span className="whitespace-nowrap text-gray-700 text-xs font-medium">{lead.phone}</span>;
+      case 'email':
+        return <span className="truncate block max-w-36 text-gray-500 text-xs">{lead.email || ''}</span>;
+      case 'title':
+        return <span className="truncate block max-w-40 text-gray-700 text-xs uppercase" title={lead.title}>{lead.title || ''}</span>;
+      case 'note':
+        return <span className="truncate block max-w-40 text-gray-600 text-xs" title={lead.note}>{lead.note || ''}</span>;
+      case 'city':
+        return lead.city ? (
+          <div>
+            <div className="font-semibold text-gray-800 uppercase text-xs">{lead.city}</div>
+            <div className="text-gray-400 uppercase text-[11px] tracking-wide mt-0.5">{lead.state || ''}</div>
+          </div>
+        ) : (
+          <span className="text-gray-300">—</span>
+        );
+      case 'stage':
+        return <StagePill stage={lead.stage} />;
+      case 'staff':
+        return (
+          <div title={lead.staff_name || 'Unassigned'} className="w-8 h-8 rounded-full bg-[#e8eaf6] text-[#3949ab] text-xs font-bold flex items-center justify-center uppercase shrink-0">
+            {getInitials(lead.staff_name)}
+          </div>
+        );
+      case 'source':
+        return <span className="px-1.5 py-0.5 border border-gray-300 rounded text-[11px] text-gray-700">{sourceName(lead.source)}</span>;
+      case 'rating':
+        return (
+          <span className="inline-flex">
+            {[1, 2, 3, 4, 5].map((i) => (
+              <Star key={i} className={`w-3 h-3 ${i <= (lead.rating || 0) ? 'fill-amber-400 text-amber-400' : 'text-gray-300'}`} />
+            ))}
+          </span>
+        );
+      case 'value':
+        return <span className="text-xs text-gray-700">{lead.value != null ? Number(lead.value).toLocaleString('en-IN') : ''}</span>;
+      case 'area':
+        return <span className="text-xs text-gray-700 truncate block max-w-40">{lead.area || lead.street || ''}</span>;
+      case 'state':
+        return <span className="text-xs text-gray-700 uppercase">{lead.state || ''}</span>;
+      case 'created_by':
+        return <span className="text-xs text-gray-700">{lead.created_by_name || ''}</span>;
+      case 'created_at':
+        return <span className="text-xs text-gray-700 whitespace-nowrap">{new Date(lead.created_at).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>;
+    }
+  };
+
+  const selectCls = 'bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1';
+  const filterBox = 'flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700';
+  const iconBtn = 'p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs relative';
+
   return (
     <div className="w-full bg-white flex flex-col min-h-screen text-gray-800">
-      {/* ── TOP HEADER BAR (Flush edge-to-edge, MyTeams design) ── */}
+      {/* ── TOP HEADER BAR ── */}
       <div className="w-full bg-white px-4 py-2.5 border-b border-gray-200 flex flex-wrap items-center gap-2.5 shadow-2xs">
-        {/* Title & Icon */}
         <div className="flex items-center gap-2 mr-1">
           <div className="w-7 h-7 rounded-md bg-[#1a237e] text-white flex items-center justify-center font-bold text-xs shadow-2xs">
             <ShieldAlert className="w-4 h-4 fill-white" />
           </div>
           <span className="text-base font-bold text-gray-900 tracking-tight">Leads</span>
         </div>
+
+        <button
+          onClick={handleDownloadAll}
+          title="Download all filtered leads in Excel format"
+          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5" />
+          <span>Download All</span>
+        </button>
 
         {/* Search */}
         <div className="relative min-w-44 flex-1 sm:max-w-xs">
@@ -392,218 +607,250 @@ export const LeadsList: React.FC<LeadsListProps> = ({
             value={searchTerm}
             onChange={(e) => {
               setSearchTerm(e.target.value);
-              setCurrentPage(1);
+              resetPage();
             }}
             className="w-full text-xs pl-3 pr-8 py-1.5 border border-gray-300 rounded focus:ring-1 focus:ring-[#1a237e] focus:border-[#1a237e] outline-none bg-white"
           />
           <Search className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-2.5" />
         </div>
 
-        {/* Filter: Status */}
-        <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
-          <select
-            className="bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1"
-            value={stageFilter}
-            onChange={(e) => {
-              setStageFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-          >
-            <option value="all">Status</option>
-            <option value="all">All</option>
-            <option value="newLead">New</option>
-            <option value="contacted">Contacted</option>
-            <option value="proposalSent">Proposal Sent</option>
-            <option value="sampleSent">Sample Sent</option>
-            <option value="disqualified">Disqualified</option>
-            <option value="converted">Converted</option>
+        {/* Status: Open / Closed (UpTeams) */}
+        <div className={filterBox}>
+          <select className={selectCls} value={statusFilter} onChange={(e) => { setStatusFilter(e.target.value as 'all' | 'open' | 'closed'); resetPage(); }}>
+            <option value="all">Status: All</option>
+            <option value="open">Open</option>
+            <option value="closed">Closed</option>
           </select>
           <Tag className="w-3.5 h-3.5 text-gray-400 shrink-0" />
         </div>
 
-        {/* Filter: Date */}
-        <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
-          <span className="pr-2 text-xs">All</span>
-          <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+        {/* Date */}
+        <div className="relative">
+          <button className={`${filterBox} gap-2 cursor-pointer`} onClick={() => setShowDateMenu((v) => !v)}>
+            <span>{datePreset === 'custom' && (dateFrom || dateTo) ? `${dateFrom || '…'} → ${dateTo || '…'}` : DATE_PRESETS.find((d) => d.id === datePreset)?.label}</span>
+            <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+          </button>
+          {showDateMenu && (
+            <div className="absolute left-0 top-9 z-40 w-56 bg-white border border-gray-200 rounded-md shadow-xl p-2 text-xs space-y-1">
+              {DATE_PRESETS.map((d) => (
+                <button
+                  key={d.id}
+                  onClick={() => {
+                    setDatePreset(d.id);
+                    resetPage();
+                    if (d.id !== 'custom') setShowDateMenu(false);
+                  }}
+                  className={`w-full text-left px-2.5 py-1.5 rounded cursor-pointer ${datePreset === d.id ? 'bg-[#1a237e] text-white' : 'hover:bg-gray-50'}`}
+                >
+                  {d.label}
+                </button>
+              ))}
+              {datePreset === 'custom' && (
+                <div className="pt-2 border-t border-gray-100 space-y-1.5">
+                  <input type="date" value={dateFrom} onChange={(e) => { setDateFrom(e.target.value); resetPage(); }} className="w-full border border-gray-300 rounded p-1.5" />
+                  <input type="date" value={dateTo} onChange={(e) => { setDateTo(e.target.value); resetPage(); }} className="w-full border border-gray-300 rounded p-1.5" />
+                  <button onClick={() => setShowDateMenu(false)} className="w-full bg-[#1a237e] text-white rounded py-1.5 font-semibold cursor-pointer">Apply</button>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
-        {/* Filter: Source */}
-        <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
-          <select
-            className="bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1"
-            value={sourceFilter}
-            onChange={(e) => {
-              setSourceFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-          >
-            <option value="all">Source</option>
-            <option value="all">All Sources</option>
-            <option value="call">Call</option>
-            <option value="email">Email</option>
-            <option value="website">Website</option>
-            <option value="others">Others</option>
+        {/* Source */}
+        <div className={filterBox}>
+          <select className={selectCls} value={sourceFilter} onChange={(e) => { setSourceFilter(e.target.value); resetPage(); }}>
+            <option value="all">Source: All</option>
+            {config.sources.map((s) => (
+              <option key={s.key} value={s.key}>{s.name}</option>
+            ))}
           </select>
           <Tag className="w-3.5 h-3.5 text-gray-400 shrink-0" />
         </div>
 
-        {/* Filter: Staff */}
-        <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
-          <select
-            className="bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1"
-            value={staffFilter}
-            onChange={(e) => {
-              setStaffFilter(e.target.value);
-              setCurrentPage(1);
-            }}
-          >
-            <option value="all">All</option>
+        {/* Staff */}
+        <div className={filterBox}>
+          <select className={selectCls} value={staffFilter} onChange={(e) => { setStaffFilter(e.target.value); resetPage(); }}>
+            <option value="all">Staff: All</option>
             {staffList.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
+              <option key={st} value={st}>{st}</option>
             ))}
           </select>
           <UserIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
         </div>
 
-        {/* Action Icon Buttons (All in Add Lead button color #1a237e) */}
         <div className="flex items-center gap-1.5 ml-auto">
-          <button
-            title="Filter"
-            className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
-          >
+          <button title="Filter" onClick={() => setShowAdvanced((v) => !v)} className={iconBtn}>
             <Filter className="w-3.5 h-3.5" />
+            {activeFilterCount > 0 && (
+              <span className="absolute -top-1.5 -right-1.5 bg-rose-500 text-white text-[9px] font-bold rounded-full w-4 h-4 flex items-center justify-center">{activeFilterCount}</span>
+            )}
           </button>
-          <button
-            title="Refresh"
-            onClick={() => window.location.reload()}
-            className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
+          <button title="Refresh" onClick={onRefresh} className={iconBtn}>
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
           </button>
-          <button
-            title="Column Visibility"
-            className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
-          >
-            <Eye className="w-3.5 h-3.5" />
-          </button>
-
-          {/* Import Button (Now in Add Lead button color #1a237e) */}
-          <button
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
+          <div className="relative">
+            <button title="Column Visibility" onClick={() => setShowColumns((v) => !v)} className={iconBtn}>
+              <Eye className="w-3.5 h-3.5" />
+            </button>
+            {showColumns && (
+              <div className="absolute right-0 top-9 z-40 w-52 bg-white border border-gray-200 rounded-md shadow-xl p-2 text-xs max-h-80 overflow-y-auto">
+                {COLUMNS.map((c) => (
+                  <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 rounded cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={isVisible(c.key)}
+                      onChange={() => {
+                        const next = new Set(visibleCols);
+                        if (next.has(c.key)) next.delete(c.key);
+                        else next.add(c.key);
+                        setVisibleCols(next);
+                      }}
+                    />
+                    <span>{c.label}</span>
+                  </label>
+                ))}
+                <button
+                  onClick={() => setVisibleCols(new Set(COLUMNS.filter((c) => c.defaultVisible).map((c) => c.key)))}
+                  className="w-full mt-1 text-[#1a237e] font-semibold py-1 hover:bg-gray-50 rounded cursor-pointer"
+                >
+                  Reset to default
+                </button>
+              </div>
+            )}
+          </div>
+          <button onClick={() => setImportOpen(true)} className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer">
+            <Upload className="w-3.5 h-3.5" />
             <span>Import</span>
           </button>
-
-          {/* + Add Lead Button (Dark Blue/Indigo) */}
-          <button
-            onClick={onOpenAdd}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-          >
+          <button onClick={onOpenAdd} className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer">
             <Plus className="w-3.5 h-3.5" />
-            <span>+ Add Lead</span>
+            <span>Add Lead</span>
           </button>
         </div>
       </div>
 
-      {/* ── STAGE TABS BAR (Full-width, exact MyTeams styling) ── */}
+      {/* ── ADVANCED FILTER PANEL ── */}
+      {showAdvanced && (
+        <div className="w-full bg-gray-50 px-4 py-3 border-b border-gray-200 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs">
+          <input placeholder="City" value={adv.city} onChange={(e) => { setAdv({ ...adv, city: e.target.value }); resetPage(); }} className="border border-gray-300 rounded px-2 py-1.5 bg-white" />
+          <input placeholder="State" value={adv.state} onChange={(e) => { setAdv({ ...adv, state: e.target.value }); resetPage(); }} className="border border-gray-300 rounded px-2 py-1.5 bg-white" />
+          <input placeholder="Title contains" value={adv.title} onChange={(e) => { setAdv({ ...adv, title: e.target.value }); resetPage(); }} className="border border-gray-300 rounded px-2 py-1.5 bg-white" />
+          <select value={adv.minRating} onChange={(e) => { setAdv({ ...adv, minRating: Number(e.target.value) }); resetPage(); }} className="border border-gray-300 rounded px-2 py-1.5 bg-white">
+            <option value={0}>Rating: Any</option>
+            {[1, 2, 3, 4, 5].map((r) => (
+              <option key={r} value={r}>{r}+ stars</option>
+            ))}
+          </select>
+          {config.campaigns.length > 0 ? (
+            <select value={adv.campaign} onChange={(e) => { setAdv({ ...adv, campaign: e.target.value }); resetPage(); }} className="border border-gray-300 rounded px-2 py-1.5 bg-white">
+              <option value="">Campaign: All</option>
+              {config.campaigns.map((c) => (
+                <option key={c.id} value={c.name}>{c.name}</option>
+              ))}
+            </select>
+          ) : (
+            <button onClick={clearFilters} className="flex items-center justify-center gap-1 border border-gray-300 rounded px-2 py-1.5 bg-white text-rose-600 font-semibold cursor-pointer hover:bg-rose-50">
+              <X className="w-3.5 h-3.5" /> Clear all filters
+            </button>
+          )}
+          {config.campaigns.length > 0 && (
+            <button onClick={clearFilters} className="flex items-center justify-center gap-1 border border-gray-300 rounded px-2 py-1.5 bg-white text-rose-600 font-semibold cursor-pointer hover:bg-rose-50">
+              <X className="w-3.5 h-3.5" /> Clear all filters
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* ── TOTALS (top-left): lead values of the filtered list ── */}
+      <TotalsStrip
+        items={[
+          { label: 'Total', value: filteredLeads.reduce((s, l) => s + (Number(l.value) || 0), 0), tone: 'blue' },
+          {
+            label: 'Converted',
+            value: filteredLeads.filter((l) => l.stage === 'converted').reduce((s, l) => s + (Number(l.value) || 0), 0),
+            tone: 'green',
+          },
+          { label: 'Open', value: filteredLeads.filter((l) => !l.is_closed).reduce((s, l) => s + (Number(l.value) || 0), 0), tone: 'amber' },
+        ]}
+      />
+
+      {/* ── STAGE TABS ── */}
       <div className="w-full bg-white px-4 py-2.5 border-b border-gray-200 flex items-center gap-2 overflow-x-auto">
-        {STAGE_TABS.map((tab) => {
-          const isActive = stageFilter === tab.id;
-          const count = stageCounts[tab.id] ?? 0;
+        {[{ key: 'all', name: 'All', color: '#1a237e' }, ...sortedStages].map((tab) => {
+          const isActive = stageFilter === tab.key;
           return (
             <button
-              key={tab.id}
+              key={tab.key}
               onClick={() => {
-                setStageFilter(tab.id);
-                setCurrentPage(1);
+                setStageFilter(tab.key);
+                resetPage();
               }}
-              className={`px-3 py-1 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
+              className="px-3 py-1 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border"
+              style={
                 isActive
-                  ? `${tab.bgActive} border-transparent shadow-2xs`
-                  : `bg-white ${tab.textInactive} ${tab.borderInactive} hover:opacity-85`
-              }`}
+                  ? { backgroundColor: tab.color, color: '#fff', borderColor: 'transparent' }
+                  : { backgroundColor: '#fff', color: tab.color, borderColor: tab.color }
+              }
             >
-              <span>{tab.label}</span>
-              <span className="ml-1.5">{count}</span>
+              <span>{tab.name}</span>
+              <span className="ml-1.5">{stageCounts[tab.key] ?? 0}</span>
             </button>
           );
         })}
       </div>
 
-      {/* ── LEADS TABLE (Full-width edge-to-edge) ── */}
+      {/* ── BULK ACTION BAR ── */}
+      {selected.size > 0 && (
+        <div className="w-full bg-[#e8eaf6] px-4 py-2 border-b border-[#c5cae9] flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-semibold text-[#1a237e]">{selected.size} selected</span>
+          {assignOpen ? (
+            <>
+              <select value={assignStaff} onChange={(e) => setAssignStaff(e.target.value)} className="border border-gray-300 rounded px-2 py-1 bg-white">
+                <option value="">Please Select</option>
+                {staffList.map((s) => (
+                  <option key={s} value={s}>{s}</option>
+                ))}
+              </select>
+              <button disabled={!assignStaff || bulkBusy} onClick={runBulkAssign} className="px-3 py-1 bg-[#1a237e] text-white rounded font-semibold disabled:opacity-50 cursor-pointer">
+                {bulkBusy ? 'Assigning…' : 'Assign'}
+              </button>
+              <button onClick={() => setAssignOpen(false)} className="px-3 py-1 border border-gray-300 bg-white rounded cursor-pointer">Cancel</button>
+            </>
+          ) : (
+            <button onClick={() => setAssignOpen(true)} className="flex items-center gap-1 px-3 py-1 bg-[#1a237e] text-white rounded font-semibold cursor-pointer">
+              <UserCheck className="w-3.5 h-3.5" /> Assign Staff
+            </button>
+          )}
+          <button disabled={bulkBusy} onClick={runBulkDelete} className="flex items-center gap-1 px-3 py-1 bg-rose-600 text-white rounded font-semibold disabled:opacity-50 cursor-pointer">
+            <Trash2 className="w-3.5 h-3.5" /> Delete
+          </button>
+          {selected.size < filteredLeads.length && (
+            <button onClick={() => setSelected(new Set(filteredLeads.map((l) => l.id)))} className="text-[#1a237e] underline cursor-pointer">
+              Select all {filteredLeads.length.toLocaleString()} matching leads
+            </button>
+          )}
+          <button onClick={() => setSelected(new Set())} className="ml-auto text-gray-600 hover:text-gray-900 cursor-pointer">Clear selection</button>
+        </div>
+      )}
+
+      {/* ── LEADS TABLE ── */}
       <div className="w-full flex-1 overflow-x-auto">
         <table className="w-full text-left text-xs border-collapse">
           <thead className="bg-[#f8fafc] border-b border-gray-200 text-gray-600 font-semibold text-xs">
             <tr>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Date</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
+              <th className="pl-4 pr-1 py-3.5 w-8">
+                <input type="checkbox" checked={allOnPageSelected} onChange={toggleSelectPage} className="cursor-pointer" />
               </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>ID</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Name</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Company</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Phone</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Email</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Title</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Note</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>City</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Stage</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
-              <th className="px-3.5 py-3.5 whitespace-nowrap">
-                <div className="flex items-center gap-1.5 text-gray-700">
-                  <span>Staff</span>
-                  <span className="text-gray-400 text-xs">⇅</span>
-                </div>
-              </th>
+              {visibleColumnDefs.map((c) => (
+                <th key={c.key} className="px-3.5 py-3.5 whitespace-nowrap">
+                  <button onClick={() => toggleSort(c.key)} className="flex items-center gap-1.5 text-gray-700 cursor-pointer">
+                    <span>{c.label}</span>
+                    <span className={sort.key === c.key ? 'text-[#1a237e]' : 'text-gray-400'}>
+                      {sort.key === c.key ? (sort.dir === 'asc' ? '▲' : '▼') : '⇅'}
+                    </span>
+                  </button>
+                </th>
+              ))}
               <th className="px-3.5 py-3.5 text-right whitespace-nowrap"></th>
             </tr>
           </thead>
@@ -611,115 +858,31 @@ export const LeadsList: React.FC<LeadsListProps> = ({
             {paginatedLeads.map((lead) => (
               <tr
                 key={lead.id}
-                className="hover:bg-blue-50/20 transition-colors cursor-pointer"
+                className={`transition-colors cursor-pointer ${selected.has(lead.id) ? 'bg-blue-50/60' : 'hover:bg-blue-50/20'}`}
                 onClick={() => onOpenDetail(lead)}
               >
-                {/* Date */}
-                <td className="px-3.5 py-3.5 whitespace-nowrap text-gray-700 font-medium text-xs uppercase">
-                  {formatDate(lead.created_at)}
+                <td className="pl-4 pr-1 py-3.5" onClick={(e) => e.stopPropagation()}>
+                  <input type="checkbox" checked={selected.has(lead.id)} onChange={() => toggleSelect(lead.id)} className="cursor-pointer" />
                 </td>
-
-                {/* ID */}
-                <td className="px-3.5 py-3.5 whitespace-nowrap">
-                  <span className="text-[#1a237e] font-bold font-mono text-sm">
-                    {lead.lead_number}
-                  </span>
-                </td>
-
-                {/* Name */}
-                <td className="px-3.5 py-3.5">
-                  <span className="font-semibold text-gray-800 text-xs uppercase tracking-tight block max-w-48 truncate">
-                    {lead.name}
-                  </span>
-                </td>
-
-                {/* Company */}
-                <td className="px-3.5 py-3.5">
-                  <span className="text-gray-700 text-xs block max-w-48 truncate">
-                    {lead.company || lead.name || '—'}
-                  </span>
-                </td>
-
-                {/* Phone */}
-                <td className="px-3.5 py-3.5 whitespace-nowrap text-gray-700 text-xs font-medium">
-                  {lead.phone}
-                </td>
-
-                {/* Email */}
-                <td className="px-3.5 py-3.5 text-gray-500 text-xs max-w-36">
-                  <span className="truncate block max-w-36">
-                    {lead.email || ''}
-                  </span>
-                </td>
-
-                {/* Title */}
-                <td className="px-3.5 py-3.5 text-gray-700 text-xs">
-                  <span className="truncate block max-w-40 font-normal uppercase">
-                    {lead.title || ''}
-                  </span>
-                </td>
-
-                {/* Note */}
-                <td className="px-3.5 py-3.5 text-gray-600 text-xs">
-                  <span className="truncate block max-w-40">
-                    {lead.note || ''}
-                  </span>
-                </td>
-
-                {/* City (2 lines: City top, State bottom) */}
-                <td className="px-3.5 py-3.5 text-xs">
-                  {lead.city ? (
-                    <div>
-                      <div className="font-semibold text-gray-800 uppercase text-xs">
-                        {lead.city}
-                      </div>
-                      <div className="text-gray-400 uppercase text-[11px] tracking-wide mt-0.5">
-                        {lead.state || 'INDIA'}
-                      </div>
-                    </div>
-                  ) : (
-                    <span className="text-gray-300">—</span>
-                  )}
-                </td>
-
-                {/* Stage */}
-                <td className="px-3.5 py-3.5 whitespace-nowrap">
-                  {getStagePill(lead.stage)}
-                </td>
-
-                {/* Staff Avatar (Soft Lavender / Blue background, dark blue letters) */}
-                <td className="px-3.5 py-3.5 whitespace-nowrap">
-                  <div
-                    title={lead.staff_name || 'Unassigned'}
-                    className="w-8 h-8 rounded-full bg-[#e8eaf6] text-[#3949ab] text-xs font-bold flex items-center justify-center uppercase shrink-0"
-                  >
-                    {getInitials(lead.staff_name)}
-                  </div>
-                </td>
-
-                {/* Actions */}
-                <td
-                  className="px-3.5 py-3.5 whitespace-nowrap text-right"
-                  onClick={(e) => e.stopPropagation()}
-                >
+                {visibleColumnDefs.map((c) => (
+                  <td key={c.key} className="px-3.5 py-3.5">{renderCell(lead, c.key)}</td>
+                ))}
+                <td className="px-3.5 py-3.5 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
                   <div className="flex items-center justify-end gap-1.5">
-                    {/* Quick send icon (paper-plane) in blue */}
                     <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onOpenDetail(lead);
-                      }}
-                      title="View Details"
-                      className="p-1 rounded hover:bg-blue-50 text-[#1a237e] transition-colors cursor-pointer"
+                      onClick={() => openMessage('whatsapp', lead)}
+                      title="WhatsApp"
+                      className="p-1 rounded hover:bg-emerald-50 transition-colors cursor-pointer"
                     >
-                      <Send className="w-4 h-4 text-[#1a237e]" />
+                      <MessageCircle className="w-4 h-4 text-emerald-600" />
                     </button>
-                    {/* Three dots dropdown menu */}
                     <RowActionsMenu
                       lead={lead}
                       onOpenEdit={onOpenEdit}
                       onDelete={onDelete}
                       onStartConvert={(l) => setLeadToConvert(l)}
+                      onWhatsApp={(l) => openMessage('whatsapp', l)}
+                      onEmail={(l) => openMessage('email', l)}
                     />
                   </div>
                 </td>
@@ -728,11 +891,11 @@ export const LeadsList: React.FC<LeadsListProps> = ({
 
             {paginatedLeads.length === 0 && (
               <tr>
-                <td
-                  colSpan={12}
-                  className="text-center py-16 text-gray-400 text-xs"
-                >
+                <td colSpan={visibleColumnDefs.length + 2} className="text-center py-16 text-gray-400 text-xs">
                   No leads match your current search or filters.
+                  {activeFilterCount > 0 && (
+                    <button onClick={clearFilters} className="ml-2 text-[#1a237e] underline cursor-pointer">Clear filters</button>
+                  )}
                 </td>
               </tr>
             )}
@@ -740,34 +903,18 @@ export const LeadsList: React.FC<LeadsListProps> = ({
         </table>
       </div>
 
-      {/* ── BOTTOM BAR: DOWNLOAD ALL & PAGINATION ── */}
-      <div className="w-full px-4 py-3 border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500 bg-white">
-        {/* Left: Download All Button */}
-        <div>
-          <button
-            onClick={handleDownloadAll}
-            title="Download all leads in Excel format"
-            className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#1a237e] hover:bg-[#283593] text-white text-xs font-semibold rounded shadow-sm transition-colors cursor-pointer"
-          >
-            <Download className="w-4 h-4" />
-            <span>Download All</span>
-          </button>
-        </div>
-
-        {/* Right: Showing text, Page size dropdown, Page navigation */}
+      {/* ── BOTTOM BAR: PAGINATION ── */}
+      <div className="w-full px-4 py-3 border-t border-gray-200 flex flex-wrap items-center justify-end gap-3 text-xs text-gray-500 bg-white">
         <div className="flex flex-wrap items-center gap-3">
           <span className="text-gray-500 text-xs">
-            Showing {filteredLeads.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1} -{' '}
-            {Math.min(currentPage * itemsPerPage, filteredLeads.length)} of{' '}
-            {filteredLeads.length.toLocaleString()}
+            Showing {filteredLeads.length === 0 ? 0 : (safePage - 1) * itemsPerPage + 1} -{' '}
+            {Math.min(safePage * itemsPerPage, filteredLeads.length)} of {filteredLeads.length.toLocaleString()}
           </span>
-
-          {/* Page size dropdown */}
           <select
             value={itemsPerPage}
             onChange={(e) => {
               setItemsPerPage(Number(e.target.value));
-              setCurrentPage(1);
+              resetPage();
             }}
             className="border border-gray-300 rounded px-2 py-1 text-xs text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#1a237e] cursor-pointer"
           >
@@ -776,48 +923,33 @@ export const LeadsList: React.FC<LeadsListProps> = ({
             <option value={50}>50</option>
             <option value={100}>100</option>
           </select>
-
-          {/* Page navigation buttons */}
           <div className="flex items-center gap-1">
             <button
-              disabled={currentPage === 1}
-              onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+              disabled={safePage === 1}
+              onClick={() => setCurrentPage(Math.max(1, safePage - 1))}
               className="min-w-[28px] h-7 px-1.5 rounded flex items-center justify-center text-blue-600 hover:bg-gray-100 disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Previous page"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-
-            {getPageNumbers(currentPage, totalPages).map((p, idx) => {
-              if (typeof p === 'string') {
-                return (
-                  <span
-                    key={`ellipsis-${idx}`}
-                    className="px-1 text-gray-400 select-none flex items-center justify-center text-xs"
-                  >
-                    ...
-                  </span>
-                );
-              }
-              const isActive = p === currentPage;
-              return (
+            {getPageNumbers(safePage, totalPages).map((p, idx) =>
+              typeof p === 'string' ? (
+                <span key={`ellipsis-${idx}`} className="px-1 text-gray-400 select-none flex items-center justify-center text-xs">...</span>
+              ) : (
                 <button
                   key={`page-${p}`}
                   onClick={() => setCurrentPage(p)}
                   className={`min-w-[28px] h-7 px-2 rounded flex items-center justify-center text-xs transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-[#1a237e] text-white font-semibold shadow-xs'
-                      : 'text-blue-600 hover:bg-gray-100 font-normal'
+                    p === safePage ? 'bg-[#1a237e] text-white font-semibold shadow-xs' : 'text-blue-600 hover:bg-gray-100 font-normal'
                   }`}
                 >
                   {p}
                 </button>
-              );
-            })}
-
+              )
+            )}
             <button
-              disabled={currentPage === totalPages || filteredLeads.length === 0}
-              onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+              disabled={safePage === totalPages || filteredLeads.length === 0}
+              onClick={() => setCurrentPage(Math.min(totalPages, safePage + 1))}
               className="min-w-[28px] h-7 px-1.5 rounded flex items-center justify-center text-blue-600 hover:bg-gray-100 disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
               title="Next page"
             >
@@ -827,13 +959,28 @@ export const LeadsList: React.FC<LeadsListProps> = ({
         </div>
       </div>
 
-      {/* ── PROPER ALERT / CONFIRMATION DIALOGUE FOR CONVERT TO CUSTOMER ── */}
       <ConvertLeadModal
         lead={leadToConvert}
         isOpen={!!leadToConvert}
         onClose={() => setLeadToConvert(null)}
         onConfirm={handleConfirmConvert}
         isConverting={isConverting}
+      />
+
+      <SendMessageModal
+        isOpen={!!message}
+        onClose={() => setMessage(null)}
+        channel={message?.channel || 'whatsapp'}
+        module="Leads"
+        target={message?.target || null}
+      />
+
+      <ImportLeadsModal
+        isOpen={importOpen}
+        onClose={() => setImportOpen(false)}
+        config={config}
+        staffList={staffList}
+        onImport={onImport}
       />
     </div>
   );

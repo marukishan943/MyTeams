@@ -1,4 +1,8 @@
 -- ==============================================================================
+-- !!! SUPERSEDED — DO NOT RUN !!!
+-- This old version lets ANYONE (anon key) reset any user's password and stores
+-- plaintext passwords. Use supabase_schema_security.sql instead.
+-- ==============================================================================
 -- SUPABASE SQL MIGRATION: TEAM USER PASSWORDS & AUTH SYNC
 -- Run this script in the Supabase Dashboard -> SQL Editor -> Click 'Run'
 -- ==============================================================================

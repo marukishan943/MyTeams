@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Plus,
   Search,
@@ -8,14 +8,26 @@ import {
   XCircle,
   Clock,
   Trash2,
+  FileDown,
+  BookOpen,
 } from 'lucide-react';
-import type { Expense } from '../../types/crm';
+import type { Expense, ExpensePayment } from '../../types/crm';
+import { ExpenseReportModal } from './ExpenseReportModal';
+import { ExpenseLedger } from './ExpenseLedger';
+import { CompanyPaymentsPanel } from './CompanyPaymentsPanel';
+import { expensePaymentsService } from '../../services/expensePaymentsService';
 
+
+import { confirmDialog } from '../common/confirmDialog';
 interface ExpensesListProps {
   expenses: Expense[];
   onOpenAdd: () => void;
   onReview: (expense: Expense) => void;
   onDelete: (id: string) => void;
+  /** Admin records company payments (advances / settlements) */
+  canManagePayments?: boolean;
+  staffList?: string[];
+  currentUserName?: string;
 }
 
 export const ExpensesList: React.FC<ExpensesListProps> = ({
@@ -23,11 +35,25 @@ export const ExpensesList: React.FC<ExpensesListProps> = ({
   onOpenAdd,
   onReview,
   onDelete,
+  canManagePayments = false,
+  staffList = [],
+  currentUserName = '',
 }) => {
+  // company → staff payments (null = table not created yet)
+  const [payments, setPayments] = useState<ExpensePayment[] | null>([]);
+  const loadPayments = useCallback(() => {
+    expensePaymentsService.fetchAll().then(setPayments).catch(() => setPayments([]));
+  }, []);
+  useEffect(() => {
+    loadPayments();
+  }, [loadPayments]);
+
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [currentPage, setCurrentPage] = useState(1);
+  const [reportOpen, setReportOpen] = useState(false);
+  const [ledgerOpen, setLedgerOpen] = useState(false);
   const itemsPerPage = 10;
 
   // Counts
@@ -102,6 +128,22 @@ export const ExpensesList: React.FC<ExpensesListProps> = ({
           </select>
 
           <button
+            onClick={() => setLedgerOpen(true)}
+            className="inline-flex items-center space-x-1.5 px-3.5 py-2 border border-[#3949ab] text-[#3949ab] hover:bg-blue-50 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+            title="Tally-style ledger: payments (Dr), claims (Cr) and running balance"
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>Ledger</span>
+          </button>
+          <button
+            onClick={() => setReportOpen(true)}
+            className="inline-flex items-center space-x-1.5 px-3.5 py-2 border border-[#3949ab] text-[#3949ab] hover:bg-blue-50 rounded-lg text-xs font-semibold transition-colors cursor-pointer"
+            title="Monthly expense statement (PDF) with graphs and bills"
+          >
+            <FileDown className="w-4 h-4" />
+            <span>Download Report</span>
+          </button>
+          <button
             onClick={onOpenAdd}
             className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-[#3949ab] hover:bg-[#303f9f] text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
           >
@@ -110,6 +152,16 @@ export const ExpensesList: React.FC<ExpensesListProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Company payments (advances / settlements) and each person's balance */}
+      <CompanyPaymentsPanel
+        expenses={expenses}
+        payments={payments}
+        canManage={canManagePayments}
+        staffList={staffList}
+        currentUserName={currentUserName}
+        onChanged={loadPayments}
+      />
 
       {/* MyTeams Status Pills Row */}
       <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -257,8 +309,8 @@ export const ExpensesList: React.FC<ExpensesListProps> = ({
                       Audit
                     </button>
                     <button
-                      onClick={() => {
-                        if (window.confirm(`Delete expense #${exp.expense_number}?`)) {
+                      onClick={async () => {
+                        if ((await confirmDialog(`Delete expense #${exp.expense_number}?`))) {
                           onDelete(exp.id);
                         }
                       }}
@@ -310,6 +362,15 @@ export const ExpensesList: React.FC<ExpensesListProps> = ({
           </div>
         )}
       </div>
+
+      <ExpenseReportModal isOpen={reportOpen} onClose={() => setReportOpen(false)} expenses={expenses} payments={payments || []} />
+      <ExpenseLedger
+        isOpen={ledgerOpen}
+        onClose={() => setLedgerOpen(false)}
+        expenses={expenses}
+        payments={payments || []}
+        currentUserName={currentUserName}
+      />
     </div>
   );
 };

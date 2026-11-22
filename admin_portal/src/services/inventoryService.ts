@@ -1,57 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { InventoryItem } from '../types/crm';
 
-const INITIAL_INVENTORY: InventoryItem[] = [
-  {
-    id: 'inv-1',
-    name: 'ZINC SPRAY 500ML',
-    sku: 'ZS-500',
-    category: 'ZINC SPRAY',
-    unit: 'Bottles',
-    quantity: 2240,
-    min_stock: 100,
-    rate: 280,
-    status: 'In Stock',
-    updated_at: '2026-10-10T13:24:00Z',
-  },
-  {
-    id: 'inv-2',
-    name: 'ZINC SPRAY 400ML',
-    sku: 'ZS-400',
-    category: 'ZINC SPRAY',
-    unit: 'Bottles',
-    quantity: 2004,
-    min_stock: 100,
-    rate: 240,
-    status: 'In Stock',
-    updated_at: '2026-10-10T13:24:00Z',
-  },
-  {
-    id: 'inv-3',
-    name: 'ZINC SPRAY 200ML',
-    sku: 'ZS-200',
-    category: 'ZINC SPRAY',
-    unit: 'Bottles',
-    quantity: 2700,
-    min_stock: 150,
-    rate: 160,
-    status: 'In Stock',
-    updated_at: '2026-10-10T13:24:00Z',
-  },
-  {
-    id: 'inv-4',
-    name: 'TRANSPORT SERVICE',
-    sku: 'TR-01',
-    category: 'TRANSPORT',
-    unit: 'Trips',
-    quantity: -11,
-    min_stock: 0,
-    rate: 500,
-    status: 'Low Stock',
-    updated_at: '2026-10-10T13:24:00Z',
-  },
-];
-
 export const inventoryService = {
   async fetchInventory(): Promise<InventoryItem[]> {
     try {
@@ -60,14 +9,14 @@ export const inventoryService = {
         .select('*')
         .order('name', { ascending: true });
 
-      if (error || !data || data.length === 0) {
-        const local = localStorage.getItem('myteams_inventory');
-        return local ? JSON.parse(local) : INITIAL_INVENTORY;
+      // only what the database returns: never sample products or another login's cached list
+      if (error) {
+        console.warn('Could not load inventory:', error.message);
+        return [];
       }
-      return data;
+      return data || [];
     } catch {
-      const local = localStorage.getItem('myteams_inventory');
-      return local ? JSON.parse(local) : INITIAL_INVENTORY;
+      return [];
     }
   },
 

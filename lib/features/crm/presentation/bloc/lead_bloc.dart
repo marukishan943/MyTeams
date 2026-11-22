@@ -212,6 +212,8 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
             filteredAll.where((l) => l.stage == LeadStage.contacted).length,
         proposalSentCount:
             filteredAll.where((l) => l.stage == LeadStage.proposalSent).length,
+        sampleSentCount:
+            filteredAll.where((l) => l.stage == LeadStage.sampleSent).length,
         disqualifiedCount:
             filteredAll.where((l) => l.stage == LeadStage.disqualified).length,
         convertedCount:
@@ -255,6 +257,8 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
             filteredAll.where((l) => l.stage == LeadStage.contacted).length,
         proposalSentCount:
             filteredAll.where((l) => l.stage == LeadStage.proposalSent).length,
+        sampleSentCount:
+            filteredAll.where((l) => l.stage == LeadStage.sampleSent).length,
         disqualifiedCount:
             filteredAll.where((l) => l.stage == LeadStage.disqualified).length,
         convertedCount:

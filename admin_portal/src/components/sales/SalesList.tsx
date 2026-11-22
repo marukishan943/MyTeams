@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Search,
   Plus,
@@ -7,13 +7,11 @@ import {
   Edit2,
   RefreshCw,
   Eye,
-  Filter,
   Calendar,
   User as UserIcon,
   FileText,
   Receipt,
   CreditCard,
-  Package,
   Info,
   ArrowLeftRight,
   User,
@@ -21,27 +19,108 @@ import {
   Ban,
   ChevronLeft,
   ChevronRight,
+  Share2,
+  Mail,
+  Trash2,
+  ArrowUpDown,
+  Check,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
-import type { SalesOrder, PaymentRecord, InventoryItem } from '../../types/crm';
-import { CancelOrderModal } from './CancelOrderModal';
-import { InventoryDetailModal } from './InventoryDetailModal';
+import type { SalesOrder, PaymentRecord, Customer, Lead } from '../../types/crm';
+import {
+  STATUS_META,
+  calcTotals,
+  docLabel,
+  fmtDate,
+  fmtINR,
+  orderStatusKey,
+  resolveContact,
+  useCompany,
+  type SalesContact,
+  type StatusKey,
+} from './salesUtils';
+import { printOrderDocument } from './orderDocument';
+import { shareBillWithImage } from './shareBill';
+import { PaymentRowMenu } from './EditPaymentModal';
 
+import { confirmDialog } from '../common/confirmDialog';
+import { TotalsStrip } from '../common/TotalsStrip';
 interface SalesListProps {
   orders: SalesOrder[];
   payments: PaymentRecord[];
-  inventory: InventoryItem[];
+  customers?: Customer[];
+  leads?: Lead[];
   onOpenAdd: (type: SalesOrder['type']) => void;
   onOpenEdit: (order: SalesOrder) => void;
   onOpenDetail: (order: SalesOrder) => void;
-  onDeleteOrder: (id: string) => void;
+  onDeleteOrder?: (id: string) => void;
   onOpenRecordPayment: () => void;
+  onRecordPaymentFor?: (order: SalesOrder) => void;
+  onRequestCancel?: (order: SalesOrder) => void;
+  onRequestConvert?: (order: SalesOrder) => void;
   onDeletePayment?: (id: string) => void;
-  onOpenAddInventory: () => void;
-  onAdjustStock?: (id: string, delta: number) => void;
-  onDeleteInventory?: (id: string) => void;
+  /** opens the Edit Payment dialog (payment row "..." menu) */
+  onEditPayment?: (id: string) => void;
+  canDelete?: boolean;
   onUpdateStatus?: (id: string, newStatus: SalesOrder['status']) => Promise<void>;
+  onRefresh?: () => void;
   staffList?: string[];
+}
+
+type SubTab = 'proforma_invoice' | 'invoice' | 'payments';
+type SortKey = 'date' | 'id' | 'contact' | 'note' | 'amount' | 'staff';
+type DatePreset = 'all' | 'today' | 'yesterday' | 'this_week' | 'last_7' | 'this_month' | 'last_month' | 'this_year' | 'custom';
+
+const DATE_PRESETS: { id: DatePreset; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'today', label: 'Today' },
+  { id: 'yesterday', label: 'Yesterday' },
+  { id: 'this_week', label: 'This Week' },
+  { id: 'last_7', label: 'Last 7 Days' },
+  { id: 'this_month', label: 'This Month' },
+  { id: 'last_month', label: 'Last Month' },
+  { id: 'this_year', label: 'This Year' },
+  { id: 'custom', label: 'Custom Range' },
+];
+
+const OPTIONAL_COLUMNS = [
+  { id: 'due_date', label: 'Due Date' },
+  { id: 'address', label: 'Address' },
+  { id: 'territory', label: 'Territory' },
+  { id: 'gst', label: 'GST' },
+  { id: 'taxable', label: 'Taxable (₹)' },
+  { id: 'tax', label: 'Tax (₹)' },
+] as const;
+type OptionalCol = (typeof OPTIONAL_COLUMNS)[number]['id'];
+
+const ymd = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function presetRange(p: DatePreset, from: string, to: string): [string, string] | null {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const add = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  switch (p) {
+    case 'today':
+      return [ymd(today), ymd(today)];
+    case 'yesterday':
+      return [ymd(add(today, -1)), ymd(add(today, -1))];
+    case 'this_week': {
+      const dow = (today.getDay() + 6) % 7; // Monday start
+      return [ymd(add(today, -dow)), ymd(today)];
+    }
+    case 'last_7':
+      return [ymd(add(today, -6)), ymd(today)];
+    case 'this_month':
+      return [ymd(new Date(today.getFullYear(), today.getMonth(), 1)), ymd(today)];
+    case 'last_month':
+      return [ymd(new Date(today.getFullYear(), today.getMonth() - 1, 1)), ymd(new Date(today.getFullYear(), today.getMonth(), 0))];
+    case 'this_year':
+      return [ymd(new Date(today.getFullYear(), 0, 1)), ymd(today)];
+    case 'custom':
+      return from || to ? [from || '0000-01-01', to || '9999-12-31'] : null;
+    default:
+      return null;
+  }
 }
 
 function getInitials(name?: string): string {
@@ -54,285 +133,102 @@ function getInitials(name?: string): string {
 function formatSalesDate(dateStr?: string): string {
   if (!dateStr) return '—';
   const d = new Date(dateStr);
-  const now = new Date();
-  const diff = now.setHours(0, 0, 0, 0) - d.setHours(0, 0, 0, 0);
-  const daysDiff = Math.round(diff / 86400000);
-  if (daysDiff === 0) return 'TODAY';
-  if (daysDiff === 1) return 'YESTERDAY';
-  return new Date(dateStr).toLocaleDateString('en-GB', {
-    day: 'numeric',
-    month: 'short',
-  });
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
 }
 
-function formatCurrencyINR(val?: number): string {
-  if (val === undefined || val === null) return '0';
-  return Number(val).toLocaleString('en-IN');
+function useOutsideClose(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const h = (e: MouseEvent) => ref.current && !ref.current.contains(e.target as Node) && close();
+    if (open) document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, [open, close]);
+  return ref;
 }
 
-// Download printable formatted document helper
-function downloadOrderDocument(order: SalesOrder) {
-  const isPFI = order.type === 'proforma_invoice';
-  const prefix = isPFI ? 'PFI-' : 'INV-';
-  const formattedId =
-    order.order_number.startsWith('PFI-') || order.order_number.startsWith('INV-')
-      ? order.order_number
-      : `${prefix}${order.order_number}`;
+const menuItem = 'w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-gray-50 cursor-pointer text-xs';
 
-  const docTitle = isPFI ? 'PROFORMA INVOICE' : 'TAX INVOICE';
-  const printWindow = window.open('', '_blank');
-  if (!printWindow) {
-    window.print();
-    return;
-  }
-
-  const itemsHtml =
-    order.items && order.items.length > 0
-      ? order.items
-          .map(
-            (it, idx) => `
-        <tr>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: center;">${idx + 1}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0;">
-            <strong>${it.product}</strong>
-            ${it.description ? `<div style="font-size: 11px; color: #64748b;">${it.description}</div>` : ''}
-          </td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: center;">${it.quantity}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: right;">₹${Number(it.rate || 0).toLocaleString('en-IN')}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: right; font-weight: 600;">₹${(Number(it.quantity || 0) * Number(it.rate || 0)).toLocaleString('en-IN')}</td>
-        </tr>
-      `
-          )
-          .join('')
-      : `<tr><td colspan="5" style="padding: 20px; text-align: center; color: #94a3b8;">General Sales Document Items</td></tr>`;
-
-  printWindow.document.write(`
-    <!DOCTYPE html>
-    <html>
-      <head>
-        <meta charset="utf-8" />
-        <title>${docTitle} - ${formattedId}</title>
-        <style>
-          @page { size: A4; margin: 15mm; }
-          body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            color: #1e293b;
-            padding: 25px;
-            margin: 0;
-            background: #fff;
-          }
-          .header {
-            display: flex;
-            justify-content: space-between;
-            align-items: flex-start;
-            border-bottom: 2px solid #1a237e;
-            padding-bottom: 18px;
-            margin-bottom: 24px;
-          }
-          .company-name {
-            font-size: 20px;
-            font-weight: 800;
-            color: #1a237e;
-            letter-spacing: -0.5px;
-          }
-          .company-sub {
-            font-size: 12px;
-            color: #64748b;
-            margin-top: 4px;
-          }
-          .doc-badge {
-            text-align: right;
-          }
-          .doc-type {
-            font-size: 22px;
-            font-weight: 800;
-            color: #1a237e;
-            letter-spacing: 0.5px;
-          }
-          .doc-number {
-            font-size: 15px;
-            font-weight: 700;
-            color: #475569;
-            margin-top: 2px;
-          }
-          .info-grid {
-            display: grid;
-            grid-template-columns: 1fr 1fr;
-            gap: 24px;
-            margin-bottom: 28px;
-            font-size: 13px;
-          }
-          .info-box {
-            background: #f8fafc;
-            border: 1px solid #e2e8f0;
-            border-radius: 8px;
-            padding: 12px 16px;
-          }
-          .info-title {
-            font-size: 11px;
-            text-transform: uppercase;
-            font-weight: 700;
-            color: #64748b;
-            margin-bottom: 6px;
-          }
-          table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-bottom: 24px;
-            font-size: 13px;
-          }
-          thead th {
-            background: #f1f5f9;
-            color: #334155;
-            font-weight: 700;
-            padding: 10px;
-            border-bottom: 2px solid #cbd5e1;
-            text-align: left;
-          }
-          .totals-box {
-            display: flex;
-            justify-content: flex-end;
-            margin-top: 20px;
-          }
-          .totals-table {
-            width: 280px;
-            font-size: 13px;
-          }
-          .totals-row {
-            display: flex;
-            justify-content: space-between;
-            padding: 6px 0;
-            border-bottom: 1px solid #e2e8f0;
-          }
-          .totals-row.grand {
-            font-size: 16px;
-            font-weight: 800;
-            color: #1a237e;
-            border-bottom: 2px solid #1a237e;
-            padding-top: 10px;
-          }
-          .footer-note {
-            margin-top: 40px;
-            padding-top: 15px;
-            border-top: 1px solid #e2e8f0;
-            font-size: 11px;
-            color: #94a3b8;
-            text-align: center;
-          }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div>
-            <div class="company-name">IV SQUARE STRUCTURE INDIA PVT LTD</div>
-            <div class="company-sub">Corporate Office • Rajkot, Gujarat, India</div>
-          </div>
-          <div class="doc-badge">
-            <div class="doc-type">${docTitle}</div>
-            <div class="doc-number">${formattedId}</div>
-          </div>
+/* Paper-plane menu: Whatsapp / Email (UpTeams) */
+function SendMenu({ order, contact, company }: { order: SalesOrder; contact: SalesContact; company: ReturnType<typeof useCompany> }) {
+  const [open, setOpen] = useState(false);
+  const ref = useOutsideClose(open, () => setOpen(false));
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen((v) => !v);
+        }}
+        title="Send"
+        className="p-1 rounded hover:bg-blue-50 text-[#1a237e] cursor-pointer"
+      >
+        <Send className="w-4 h-4" />
+      </button>
+      {open && (
+        <div className="absolute right-0 top-7 z-50 w-36 bg-white rounded-md shadow-xl border border-gray-200 py-1.5">
+          {/* the PI / Invoice image is attached with the message */}
+          <button
+            className={menuItem}
+            title={contact.phone}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpen(false);
+              shareBillWithImage('whatsapp', { order, contact, company });
+            }}
+          >
+            <Share2 className="w-4 h-4 text-emerald-600" /> Whatsapp
+          </button>
+          <button
+            className={menuItem}
+            title={contact.email}
+            onClick={(e) => {
+              e.stopPropagation();
+              setOpen(false);
+              shareBillWithImage('email', { order, contact, company });
+            }}
+          >
+            <Mail className="w-4 h-4 text-[#1a237e]" /> Email
+          </button>
         </div>
-
-        <div class="info-grid">
-          <div class="info-box">
-            <div class="info-title">Bill To / Customer</div>
-            <div style="font-size: 15px; font-weight: 700; color: #0f172a;">${order.reference_name || 'Customer'}</div>
-            ${order.notes ? `<div style="margin-top: 6px; color: #475569;">${order.notes}</div>` : ''}
-          </div>
-          <div class="info-box">
-            <div class="info-title">Document Details</div>
-            <div><strong>Date:</strong> ${new Date(order.date).toLocaleDateString('en-GB')}</div>
-            ${order.due_date ? `<div><strong>Due Date:</strong> ${new Date(order.due_date).toLocaleDateString('en-GB')}</div>` : ''}
-            <div><strong>Staff:</strong> ${order.staff_name || '—'}</div>
-            <div><strong>Status:</strong> ${order.status.toUpperCase()}</div>
-          </div>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th style="width: 40px; text-align: center;">#</th>
-              <th>Item & Description</th>
-              <th style="width: 70px; text-align: center;">Qty</th>
-              <th style="width: 110px; text-align: right;">Rate (₹)</th>
-              <th style="width: 120px; text-align: right;">Amount (₹)</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${itemsHtml}
-          </tbody>
-        </table>
-
-        <div class="totals-box">
-          <div class="totals-table">
-            <div class="totals-row">
-              <span style="color: #64748b;">Taxable Amount:</span>
-              <span>₹${Number(order.taxable_amount || order.total_amount || 0).toLocaleString('en-IN')}</span>
-            </div>
-            ${
-              order.total_discount
-                ? `
-              <div class="totals-row">
-                <span style="color: #64748b;">Discount:</span>
-                <span style="color: #10b981;">-₹${Number(order.total_discount).toLocaleString('en-IN')}</span>
-              </div>
-            `
-                : ''
-            }
-            <div class="totals-row grand">
-              <span>Total Amount:</span>
-              <span>₹${Number(order.total_amount || 0).toLocaleString('en-IN')}</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="footer-note">
-          This is a computer generated document. Generated from MY TEAMS CRM.
-        </div>
-
-        <script>
-          window.onload = function() {
-            setTimeout(function() {
-              window.print();
-            }, 300);
-          };
-        <\/script>
-      </body>
-    </html>
-  `);
-  printWindow.document.close();
+      )}
+    </div>
+  );
 }
 
-// Dropdown menu for each order's "..." button
-// Proforma Invoices: View, Download, Cancel
-// Invoices: View, Download, Edit
+/* "..." menu — same options as UpTeams per document status */
 function OrderRowActions({
   order,
-  onOpenView,
+  onView,
   onDownload,
-  onOpenEdit,
-  onRequestCancel,
+  onEdit,
+  onConvert,
+  onRecordPayment,
+  onCancel,
+  onReopen,
+  onDelete,
 }: {
   order: SalesOrder;
-  onOpenView: (order: SalesOrder) => void;
-  onDownload: (order: SalesOrder) => void;
-  onOpenEdit: (order: SalesOrder) => void;
-  onRequestCancel: (order: SalesOrder) => void;
+  onView: () => void;
+  onDownload: () => void;
+  onEdit: () => void;
+  onConvert?: () => void;
+  onRecordPayment?: () => void;
+  onCancel?: () => void;
+  /** cancelled PFI → back to Open (UpTeams "Re-Open") */
+  onReopen?: () => void;
+  /** cancelled PFI only, like UpTeams */
+  onDelete?: () => void;
 }) {
   const [open, setOpen] = useState(false);
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const handler = (e: MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    if (open) document.addEventListener('mousedown', handler);
-    return () => document.removeEventListener('mousedown', handler);
-  }, [open]);
-
-  const isProforma = order.type === 'proforma_invoice';
+  const ref = useOutsideClose(open, () => setOpen(false));
+  const st = orderStatusKey(order);
+  const isPFI = order.type === 'proforma_invoice';
+  const run = (fn?: () => void) => (e: React.MouseEvent) => {
+    e.stopPropagation();
+    setOpen(false);
+    fn?.();
+  };
 
   return (
     <div className="relative" ref={ref}>
@@ -341,64 +237,49 @@ function OrderRowActions({
           e.stopPropagation();
           setOpen((v) => !v);
         }}
-        className="p-1.5 rounded hover:bg-gray-100 text-[#1a237e] transition-colors cursor-pointer"
+        className="p-1.5 rounded hover:bg-gray-100 text-[#1a237e] cursor-pointer"
         title="More actions"
       >
-        <MoreHorizontal className="w-4 h-4 text-[#1a237e]" />
+        <MoreHorizontal className="w-4 h-4" />
       </button>
-
       {open && (
-        <div className="absolute right-0 top-8 z-50 w-36 bg-white rounded-md shadow-xl border border-gray-200 py-1.5 text-xs">
-          {/* Option 1: View */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-              onOpenView(order);
-            }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            <Eye className="w-4 h-4 text-[#1a237e]" />
-            <span>View</span>
+        <div className="absolute right-0 top-8 z-50 w-44 bg-white rounded-md shadow-xl border border-gray-200 py-1.5">
+          <button onClick={run(onView)} className={menuItem}>
+            <Eye className="w-4 h-4 text-[#1a237e]" /> View
           </button>
-
-          {/* Option 2: Download */}
-          <button
-            onClick={(e) => {
-              e.stopPropagation();
-              setOpen(false);
-              onDownload(order);
-            }}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-gray-50 cursor-pointer"
-          >
-            <Download className="w-4 h-4 text-[#1a237e]" />
-            <span>Download</span>
+          <button onClick={run(onDownload)} className={menuItem}>
+            <Download className="w-4 h-4 text-[#1a237e]" /> Download
           </button>
-
-          {/* Option 3: Proforma -> Cancel | Invoice -> Edit */}
-          {isProforma ? (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpen(false);
-                onRequestCancel(order);
-              }}
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-rose-600 hover:bg-rose-50 cursor-pointer"
-            >
-              <Ban className="w-4 h-4 text-rose-500" />
-              <span>Cancel</span>
+          {(st === 'open' || (!isPFI && st !== 'cancelled')) && (
+            <button onClick={run(onEdit)} className={menuItem}>
+              <Edit2 className="w-4 h-4 text-[#1a237e]" /> Edit
             </button>
-          ) : (
-            <button
-              onClick={(e) => {
-                e.stopPropagation();
-                setOpen(false);
-                onOpenEdit(order);
-              }}
-              className="w-full flex items-center gap-2.5 px-3.5 py-2 text-gray-700 hover:bg-gray-50 cursor-pointer"
-            >
-              <Edit2 className="w-4 h-4 text-[#1a237e]" />
-              <span>Edit</span>
+          )}
+          {isPFI && st === 'open' && onConvert && (
+            <button onClick={run(onConvert)} className={menuItem}>
+              <ArrowLeftRight className="w-4 h-4 text-[#1a237e]" /> Convert to Invoice
+            </button>
+          )}
+          {!isPFI && st !== 'cancelled' && st !== 'paid' && onRecordPayment && (
+            <button onClick={run(onRecordPayment)} className={menuItem}>
+              <CreditCard className="w-4 h-4 text-[#1a237e]" /> Record Payment
+            </button>
+          )}
+          {/* UpTeams: an invoice can be cancelled only while nothing is paid on it */}
+          {st !== 'cancelled' && (isPFI || Number(order.payment_amount || 0) === 0) && onCancel && (
+            <button onClick={run(onCancel)} className={`${menuItem} text-rose-600`}>
+              <Ban className="w-4 h-4 text-rose-500" /> Cancel
+            </button>
+          )}
+          {isPFI && st === 'cancelled' && onReopen && (
+            <button onClick={run(onReopen)} className={menuItem}>
+              <Check className="w-4 h-4 text-[#1a237e]" /> Re-Open
+            </button>
+          )}
+          {/* a cancelled PI or Invoice can be deleted (Admin) */}
+          {st === 'cancelled' && onDelete && (
+            <button onClick={run(onDelete)} className={`${menuItem} text-rose-600`}>
+              <Trash2 className="w-4 h-4 text-rose-500" /> Delete
             </button>
           )}
         </div>
@@ -408,386 +289,285 @@ function OrderRowActions({
 }
 
 function getPageNumbers(current: number, total: number): (number | string)[] {
-  if (total <= 7) {
-    return Array.from({ length: total }, (_, i) => i + 1);
-  }
-  if (current <= 4) {
-    return [1, 2, 3, 4, 5, '...', total];
-  }
-  if (current >= total - 3) {
-    return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
-  }
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  if (current <= 4) return [1, 2, 3, 4, 5, '...', total];
+  if (current >= total - 3) return [1, '...', total - 4, total - 3, total - 2, total - 1, total];
   return [1, '...', current - 1, current, current + 1, '...', total];
 }
+
+const PFI_TABS: StatusKey[] = ['open', 'converted', 'cancelled'];
+const INV_TABS: StatusKey[] = ['unpaid', 'partial', 'paid', 'cancelled'];
 
 export const SalesList: React.FC<SalesListProps> = ({
   orders,
   payments,
-  inventory,
+  customers = [],
+  leads = [],
   onOpenAdd,
   onOpenEdit,
   onOpenDetail,
-  onDeleteOrder: _onDeleteOrder,
   onOpenRecordPayment,
-  onDeletePayment: _onDeletePayment,
-  onOpenAddInventory,
-  onAdjustStock: _onAdjustStock,
-  onDeleteInventory: _onDeleteInventory,
+  onRecordPaymentFor,
+  onRequestCancel,
+  onRequestConvert,
+  onDeletePayment,
+  onEditPayment,
+  onDeleteOrder,
   onUpdateStatus,
+  canDelete = false,
+  onRefresh,
   staffList = [],
 }) => {
-  // Inner Sub-navigation (Proforma Invoices, Invoices, Payments, Inventory)
-  const [subTab, setSubTab] = useState<
-    'proforma_invoice' | 'invoice' | 'payments' | 'inventory'
-  >('proforma_invoice');
-
+  const company = useCompany();
+  const [subTab, setSubTab] = useState<SubTab>('proforma_invoice');
   const [searchTerm, setSearchTerm] = useState('');
-  const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | StatusKey>('all');
   const [staffFilter, setStaffFilter] = useState<string>('all');
+  const [datePreset, setDatePreset] = useState<DatePreset>('all');
+  const [dateFrom, setDateFrom] = useState('');
+  const [dateTo, setDateTo] = useState('');
+  const [sort, setSort] = useState<{ key: SortKey; dir: 'asc' | 'desc' }>({ key: 'date', dir: 'desc' });
   const [currentPage, setCurrentPage] = useState(1);
   const [itemsPerPage, setItemsPerPage] = useState(10);
-
-  // Confirmation alert dialogue state for Cancel Proforma Invoice
-  const [cancelModalOrder, setCancelModalOrder] = useState<SalesOrder | null>(null);
-  const [isCancellingOrder, setIsCancellingOrder] = useState(false);
-
-  // Detail modal state for Inventory item info
-  const [detailInventoryItem, setDetailInventoryItem] = useState<InventoryItem | null>(null);
-
-  const handleConfirmCancelOrder = async (orderId: string) => {
-    if (!onUpdateStatus) return;
-    setIsCancellingOrder(true);
+  const [colsOpen, setColsOpen] = useState(false);
+  const [visibleCols, setVisibleCols] = useState<OptionalCol[]>(() => {
     try {
-      await onUpdateStatus(orderId, 'cancelled');
-    } finally {
-      setIsCancellingOrder(false);
-      setCancelModalOrder(null);
+      return JSON.parse(localStorage.getItem('myteams_sales_cols') || '[]');
+    } catch {
+      return [];
     }
-  };
+  });
+  const colsRef = useOutsideClose(colsOpen, () => setColsOpen(false));
 
-  // Filter orders by subTab ('proforma_invoice' or 'invoice')
+  const customerMap = useMemo(() => new Map(customers.map((c) => [c.id, c])), [customers]);
+  const leadMap = useMemo(() => new Map(leads.map((l) => [l.id, l])), [leads]);
+  const contactOf = useMemo(() => {
+    const cache = new Map<string, SalesContact>();
+    orders.forEach((o) => cache.set(o.id, resolveContact(o, customerMap, leadMap)));
+    return (o: SalesOrder) => cache.get(o.id) || resolveContact(o, customerMap, leadMap);
+  }, [orders, customerMap, leadMap]);
+
+  const toggleCol = (id: OptionalCol) =>
+    setVisibleCols((prev) => {
+      const next = prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id];
+      try {
+        localStorage.setItem('myteams_sales_cols', JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  const showCol = (id: OptionalCol) => visibleCols.includes(id);
+
+  const resetPage = () => setCurrentPage(1);
   const isOrderView = subTab === 'proforma_invoice' || subTab === 'invoice';
-  const currentOrders = orders.filter((o) => o.type === subTab);
+  const range = presetRange(datePreset, dateFrom, dateTo);
+  const inRange = (d?: string) => !range || (!!d && d.slice(0, 10) >= range[0] && d.slice(0, 10) <= range[1]);
+  const q = searchTerm.trim().toLowerCase();
 
-  // Status Tab Counts for Orders
-  const orderStatusCounts = {
-    all: currentOrders.length,
-    open: currentOrders.filter((o) => o.status === 'open' || o.status === 'pending').length,
-    converted: currentOrders.filter((o) => o.status === 'converted' || o.status === 'delivered').length,
-    cancelled: currentOrders.filter((o) => o.status === 'delivered' ? false : o.status === 'cancelled' as unknown as string).length,
-  };
-
-  const filteredOrders = currentOrders.filter((o) => {
-    const matchesSearch =
-      o.order_number.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (o.reference_name &&
-        o.reference_name.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (o.staff_name &&
-        o.staff_name.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (o.notes && o.notes.toLowerCase().includes(searchTerm.toLowerCase()));
-
-    const matchesStatus =
-      statusFilter === 'all' ||
-      (statusFilter === 'open'
-        ? o.status === 'open' || o.status === 'pending'
-        : statusFilter === 'converted'
-        ? o.status === 'converted' || o.status === 'delivered'
-        : o.status === statusFilter);
-
-    const matchesStaff =
-      staffFilter === 'all' || o.staff_name === staffFilter;
-
-    return matchesSearch && matchesStatus && matchesStaff;
+  // ── Orders (Proforma Invoices / Invoices) ──
+  const typeOrders = useMemo(() => orders.filter((o) => o.type === subTab), [orders, subTab]);
+  const baseFiltered = typeOrders.filter((o) => {
+    if (staffFilter !== 'all' && o.staff_name !== staffFilter) return false;
+    if (!inRange(o.date)) return false;
+    if (!q) return true;
+    const c = contactOf(o);
+    return [docLabel(o), o.order_number, c.name, c.company, c.phone, o.staff_name, o.custom_fields?.note, o.notes, ...(o.items || []).map((i) => i.product)]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
   });
+  const statusCounts = baseFiltered.reduce<Record<string, number>>((acc, o) => {
+    const k = orderStatusKey(o);
+    acc[k] = (acc[k] || 0) + 1;
+    return acc;
+  }, {});
+  const filteredOrders = baseFiltered
+    .filter((o) => statusFilter === 'all' || orderStatusKey(o) === statusFilter)
+    .sort((a, b) => {
+      const dir = sort.dir === 'asc' ? 1 : -1;
+      const val = (o: SalesOrder): string | number => {
+        switch (sort.key) {
+          case 'id':
+            return parseInt(String(o.order_number).replace(/\D/g, ''), 10) || 0;
+          case 'contact':
+            return contactOf(o).name.toLowerCase();
+          case 'note':
+            return (o.custom_fields?.note || o.notes || '').toLowerCase();
+          case 'amount':
+            return Number(o.total_amount || 0);
+          case 'staff':
+            return (o.staff_name || '').toLowerCase();
+          default:
+            return `${o.date || ''}|${o.created_at || ''}`;
+        }
+      };
+      const A = val(a);
+      const B = val(b);
+      return A < B ? -dir : A > B ? dir : 0;
+    });
 
-  // Payments filtering
+  // ── Payments ──
   const filteredPayments = payments.filter((p) => {
-    const matchesSearch =
-      p.contact_name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.sales_id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.mode.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      p.staff_name.toLowerCase().includes(searchTerm.toLowerCase());
-
-    const matchesStaff =
-      staffFilter === 'all' || p.staff_name === staffFilter;
-
-    return matchesSearch && matchesStaff;
+    if (staffFilter !== 'all' && p.staff_name !== staffFilter) return false;
+    if (!inRange(p.date)) return false;
+    if (!q) return true;
+    return [p.contact_name, p.company_name, p.sales_id, p.mode, p.staff_name, p.payment_number]
+      .filter(Boolean)
+      .some((v) => String(v).toLowerCase().includes(q));
   });
 
-  // Inventory filtering
-  const filteredInventory = inventory.filter((i) => {
-    return (
-      i.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      i.sku.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      i.category.toLowerCase().includes(searchTerm.toLowerCase())
-    );
-  });
+  // ── Summary ──
+  const sum = (list: SalesOrder[]) => list.reduce((s, o) => s + Number(o.total_amount || 0), 0);
+  const activeOrders = filteredOrders.filter((o) => orderStatusKey(o) !== 'cancelled');
+  const totalAmount = sum(activeOrders); // UpTeams excludes cancelled documents from Total
+  const convertedAmount = sum(filteredOrders.filter((o) => orderStatusKey(o) === 'converted'));
+  const openAmount = sum(filteredOrders.filter((o) => orderStatusKey(o) === 'open'));
+  const paidAmount = activeOrders.reduce((s, o) => s + Number(o.payment_amount || 0), 0);
+  const dueAmount = Math.max(0, sum(activeOrders) - paidAmount);
+  const paymentsTotal = filteredPayments.reduce((s, p) => s + Number(p.amount || 0), 0);
 
-  // Calculate live summary totals for bottom summary bar
-  const totalAmount = filteredOrders.reduce(
-    (sum, o) => sum + (o.total_amount || 0),
-    0
-  );
-  const convertedAmount = filteredOrders
-    .filter((o) => o.status === 'converted' || o.status === 'delivered')
-    .reduce((sum, o) => sum + (o.total_amount || 0), 0);
-  const openAmount = filteredOrders
-    .filter((o) => o.status === 'open' || o.status === 'pending')
-    .reduce((sum, o) => sum + (o.total_amount || 0), 0);
-
-  // Pagination
-  const totalItems = isOrderView
-    ? filteredOrders.length
-    : subTab === 'payments'
-    ? filteredPayments.length
-    : filteredInventory.length;
-
+  // ── Pagination ──
+  const totalItems = isOrderView ? filteredOrders.length : filteredPayments.length;
   const totalPages = Math.ceil(totalItems / itemsPerPage) || 1;
+  const page = Math.min(currentPage, totalPages);
+  const slice = <T,>(arr: T[]) => arr.slice((page - 1) * itemsPerPage, page * itemsPerPage);
+  const paginatedOrders = slice(filteredOrders);
+  const paginatedPayments = slice(filteredPayments);
 
-  const paginatedOrders = filteredOrders.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
-
-  const paginatedPayments = filteredPayments.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
-
-  const paginatedInventory = filteredInventory.slice(
-    (currentPage - 1) * itemsPerPage,
-    currentPage * itemsPerPage
-  );
+  const findOrderByLabel = (label: string) => orders.find((o) => docLabel(o) === label);
 
   const handleDownloadAll = () => {
-    if (subTab === 'proforma_invoice' || subTab === 'invoice') {
-      if (filteredOrders.length === 0) {
-        alert('No records available to download.');
-        return;
-      }
-
+    let rows: Record<string, unknown>[] = [];
+    let sheet = '';
+    let file = '';
+    if (isOrderView) {
       const isPFI = subTab === 'proforma_invoice';
-      const exportRows = filteredOrders.map((o) => ({
-        'Order No': o.order_number || '',
-        'Type': isPFI ? 'Proforma Invoice' : 'Tax Invoice',
-        'Date': o.date ? new Date(o.date).toLocaleDateString('en-GB') : '',
-        'Customer': o.reference_name || '',
-        'Total Amount (₹)': o.total_amount || 0,
-        'Status': o.status?.toUpperCase() || '',
-        'Staff': o.staff_name || '',
-        'Due Date': o.due_date ? new Date(o.due_date).toLocaleDateString('en-GB') : '',
-        'Notes': o.notes || '',
-      }));
-
-      const worksheet = XLSX.utils.json_to_sheet(exportRows);
-      const columnKeys = Object.keys(exportRows[0] || {});
-      worksheet['!cols'] = columnKeys.map((key) => {
-        let maxLen = key.length;
-        for (const row of exportRows) {
-          const val = String((row as Record<string, unknown>)[key] || '');
-          if (val.length > maxLen) maxLen = Math.min(val.length, 60);
-        }
-        return { wch: Math.max(maxLen + 3, 10) };
+      rows = filteredOrders.map((o) => {
+        const c = contactOf(o);
+        const t = calcTotals(o.items || [], o.discount_type || 'fixed', Number(o.discount_value || 0), false);
+        return {
+          Date: fmtDate(o.date),
+          'Due Date': fmtDate(o.due_date),
+          ID: docLabel(o),
+          Contact: c.name,
+          Company: c.company,
+          Phone: c.phone,
+          Address: c.address,
+          Territory: c.territory,
+          GST: c.gst,
+          Items: (o.items || []).map((i) => `${i.product} x ${i.quantity}`).join('\n'),
+          NOTE: o.custom_fields?.note || o.notes || '',
+          'Taxable (₹)': (o.items || []).length ? t.taxable : Number(o.taxable_amount || 0),
+          'Tax (₹)': (o.items || []).length ? t.tax : Number(o.total_tax || 0),
+          'Amount (₹)': Number(o.total_amount || 0),
+          ...(isPFI ? {} : { 'Paid (₹)': Number(o.payment_amount || 0) }),
+          Status: STATUS_META[orderStatusKey(o)].label,
+          Staff: o.staff_name || '',
+        };
       });
-
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(
-        workbook,
-        worksheet,
-        isPFI ? 'Proforma Invoices' : 'Invoices'
-      );
-      XLSX.writeFile(
-        workbook,
-        isPFI ? 'Sales_Orders.xlsx' : 'Invoices.xlsx'
-      );
-    } else if (subTab === 'payments') {
-      if (filteredPayments.length === 0) {
-        alert('No payments available to download.');
-        return;
-      }
-
-      const exportRows = filteredPayments.map((p) => ({
-        'Payment No': p.payment_number || p.id || '',
-        'Sales ID': p.sales_id || '',
-        'Customer': p.contact_name || '',
-        'Company': p.company_name || '',
-        'Amount (₹)': p.amount || 0,
-        'Mode': p.mode?.toUpperCase() || '',
-        'Date': p.date ? new Date(p.date).toLocaleDateString('en-GB') : '',
-        'Staff': p.staff_name || '',
+      sheet = isPFI ? 'Proforma Invoices' : 'Invoices';
+      file = isPFI ? 'Proforma_Invoices.xlsx' : 'Invoices.xlsx';
+    } else {
+      rows = filteredPayments.map((p) => ({
+        Date: fmtDate(p.date),
+        'Invoice ID': p.sales_id,
+        Contact: p.contact_name,
+        Company: p.company_name || '',
+        Mode: p.mode,
+        'Amount (₹)': p.amount,
+        Staff: p.staff_name,
       }));
-
-      const worksheet = XLSX.utils.json_to_sheet(exportRows);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Payments');
-      XLSX.writeFile(workbook, 'Payments.xlsx');
-    } else if (subTab === 'inventory') {
-      if (filteredInventory.length === 0) {
-        alert('No inventory items available to download.');
-        return;
-      }
-
-      const exportRows = filteredInventory.map((i) => ({
-        'Item Name': i.name || '',
-        'SKU': i.sku || '',
-        'Category': i.category || '',
-        'Quantity': i.quantity || 0,
-        'Unit': i.unit || '',
-        'Rate (₹)': i.rate || 0,
-        'Min Stock': i.min_stock || 0,
-        'Status': i.status || '',
-      }));
-
-      const worksheet = XLSX.utils.json_to_sheet(exportRows);
-      const workbook = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventory');
-      XLSX.writeFile(workbook, 'Inventory.xlsx');
+      sheet = 'Payments';
+      file = 'Payments.xlsx';
     }
+    if (!rows.length) {
+      alert('No records available to download.');
+      return;
+    }
+    const ws = XLSX.utils.json_to_sheet(rows);
+    ws['!cols'] = Object.keys(rows[0]).map((k) => ({
+      wch: Math.min(60, Math.max(k.length, ...rows.map((r) => String(r[k] ?? '').length)) + 3),
+    }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, sheet);
+    XLSX.writeFile(wb, file);
   };
 
-  const getOrderStatusPill = (status: SalesOrder['status']) => {
-    if (status === 'converted' || status === 'delivered') {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#d1fae5] text-[#059669] border border-[#a7f3d0]">
-          <span className="w-2 h-2 rounded-full bg-[#10b981] shrink-0" />
-          <span>Converted</span>
-          <ArrowLeftRight className="w-3 h-3 text-[#059669]" />
-        </span>
-      );
-    }
-    if (status === 'pending' || status === 'open') {
-      return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#dbeafe] text-[#2563eb] border border-[#bfdbfe]">
-          <span className="w-2 h-2 rounded-full bg-[#3b82f6] shrink-0" />
-          <span>Open</span>
-        </span>
-      );
-    }
-    return (
-      <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-[#fee2e2] text-[#ef4444] border border-[#fecaca]">
-        <span className="w-2 h-2 rounded-full bg-[#ef4444] shrink-0" />
-        <span>Cancelled</span>
-      </span>
-    );
-  };
+  const subTitle =
+    subTab === 'proforma_invoice' ? 'Proforma Invoices' : subTab === 'invoice' ? 'Invoices' : 'Payments';
 
-  const getSubTabTitle = () => {
-    switch (subTab) {
-      case 'proforma_invoice':
-        return 'Proforma Invoices';
-      case 'invoice':
-        return 'Invoices';
-      case 'payments':
-        return 'Payments';
-      case 'inventory':
-        return 'Inventory';
-    }
-  };
+  const SortTh = ({ k, label, right = false }: { k: SortKey; label: string; right?: boolean }) => (
+    <th className={`px-3.5 py-3.5 whitespace-nowrap ${right ? 'text-right' : ''}`}>
+      <button
+        onClick={() => setSort((s) => ({ key: k, dir: s.key === k && s.dir === 'desc' ? 'asc' : 'desc' }))}
+        className={`inline-flex items-center gap-1.5 text-gray-700 cursor-pointer ${right ? 'flex-row-reverse' : ''}`}
+      >
+        <span>{label}</span>
+        <ArrowUpDown className={`w-3 h-3 ${sort.key === k ? 'text-[#1a237e]' : 'text-gray-300'}`} />
+      </button>
+    </th>
+  );
+
+  const navBtn = (id: SubTab, label: string, Icon: typeof FileText) => (
+    <button
+      onClick={() => {
+        setSubTab(id);
+        resetPage();
+        setStatusFilter('all');
+      }}
+      className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
+        subTab === id ? 'bg-blue-50/70 text-[#1a237e] font-bold' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
+      }`}
+    >
+      <Icon className={`w-4 h-4 ${subTab === id ? 'text-[#1a237e]' : 'text-gray-400'}`} />
+      <span>{label}</span>
+    </button>
+  );
+
+  const addBtn = (label: string, onClick: () => void) => (
+    <button
+      onClick={onClick}
+      className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+    >
+      <Plus className="w-3.5 h-3.5" />
+      <span>{label}</span>
+    </button>
+  );
+
+  const statusTabs = subTab === 'proforma_invoice' ? PFI_TABS : INV_TABS;
+  const optionalColCount = visibleCols.length;
 
   return (
     <div className="w-full bg-white flex min-h-screen text-gray-800">
-      {/* ── INNER SECONDARY SIDEBAR (Sales sub-navigation) ── */}
+      {/* ── Sales sub-navigation ── */}
       <div className="w-48 sm:w-52 border-r border-gray-200 bg-white flex flex-col shrink-0 select-none">
-        {/* Sales Title */}
         <div className="px-5 py-3.5 border-b border-gray-200">
           <h2 className="text-base font-bold text-gray-900 tracking-tight">Sales</h2>
         </div>
-
-        {/* Sub-navigation Menu Links */}
         <nav className="p-2 space-y-1 text-xs font-semibold">
-          <button
-            onClick={() => {
-              setSubTab('proforma_invoice');
-              setCurrentPage(1);
-              setStatusFilter('all');
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
-              subTab === 'proforma_invoice'
-                ? 'bg-blue-50/70 text-[#1a237e] font-bold'
-                : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <FileText
-              className={`w-4 h-4 ${
-                subTab === 'proforma_invoice' ? 'text-[#1a237e]' : 'text-gray-400'
-              }`}
-            />
-            <span>Proforma Invoices</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setSubTab('invoice');
-              setCurrentPage(1);
-              setStatusFilter('all');
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
-              subTab === 'invoice'
-                ? 'bg-blue-50/70 text-[#1a237e] font-bold'
-                : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <Receipt
-              className={`w-4 h-4 ${
-                subTab === 'invoice' ? 'text-[#1a237e]' : 'text-gray-400'
-              }`}
-            />
-            <span>Invoices</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setSubTab('payments');
-              setCurrentPage(1);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
-              subTab === 'payments'
-                ? 'bg-blue-50/70 text-[#1a237e] font-bold'
-                : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <CreditCard
-              className={`w-4 h-4 ${
-                subTab === 'payments' ? 'text-[#1a237e]' : 'text-gray-400'
-              }`}
-            />
-            <span>Payments</span>
-          </button>
-
-          <button
-            onClick={() => {
-              setSubTab('inventory');
-              setCurrentPage(1);
-            }}
-            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-lg transition-colors cursor-pointer ${
-              subTab === 'inventory'
-                ? 'bg-blue-50/70 text-[#1a237e] font-bold'
-                : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'
-            }`}
-          >
-            <Package
-              className={`w-4 h-4 ${
-                subTab === 'inventory' ? 'text-[#1a237e]' : 'text-gray-400'
-              }`}
-            />
-            <span>Inventory</span>
-          </button>
+          {navBtn('proforma_invoice', 'Proforma Invoices', FileText)}
+          {navBtn('invoice', 'Invoices', Receipt)}
+          {navBtn('payments', 'Payments', CreditCard)}
         </nav>
       </div>
 
-      {/* ── MAIN CONTENT AREA ── */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
-        {/* ── TOP HEADER BAR ── */}
+        {/* ── Top bar ── */}
         <div className="w-full bg-white px-4 py-2.5 border-b border-gray-200 flex flex-wrap items-center gap-2.5 shadow-2xs">
-          {/* Header Title with Document Icon */}
           <div className="flex items-center gap-2 mr-1">
             <FileText className="w-5 h-5 text-[#1a237e]" />
-            <span className="text-base font-bold text-gray-900 tracking-tight">
-              {getSubTabTitle()}
-            </span>
+            <span className="text-base font-bold text-gray-900 tracking-tight">{subTitle}</span>
           </div>
 
-          {/* Search Box */}
+          <button
+            onClick={handleDownloadAll}
+            title={`Download ${subTitle} in Excel format`}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download All</span>
+          </button>
+
           <div className="relative min-w-44 flex-1 sm:max-w-xs">
             <input
               type="text"
@@ -795,303 +575,230 @@ export const SalesList: React.FC<SalesListProps> = ({
               value={searchTerm}
               onChange={(e) => {
                 setSearchTerm(e.target.value);
-                setCurrentPage(1);
+                resetPage();
               }}
               className="w-full text-xs pl-3 pr-8 py-1.5 border border-gray-300 rounded focus:ring-1 focus:ring-[#1a237e] focus:border-[#1a237e] outline-none bg-white"
             />
             <Search className="w-3.5 h-3.5 text-gray-400 absolute right-2.5 top-2.5" />
           </div>
 
-          {/* Filter: Date */}
-          <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
-            <span className="pr-2 text-xs">All</span>
-            <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-          </div>
+          {(
+            <>
+              <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700 gap-1">
+                <select
+                  value={datePreset}
+                  onChange={(e) => {
+                    setDatePreset(e.target.value as DatePreset);
+                    resetPage();
+                  }}
+                  className="bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1"
+                >
+                  {DATE_PRESETS.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.label}
+                    </option>
+                  ))}
+                </select>
+                <Calendar className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+              </div>
+              {datePreset === 'custom' && (
+                <div className="flex items-center gap-1 text-xs">
+                  <input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} className="border border-gray-300 rounded px-2 py-1" />
+                  <span className="text-gray-400">to</span>
+                  <input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} className="border border-gray-300 rounded px-2 py-1" />
+                </div>
+              )}
 
-          {/* Filter: Staff */}
-          <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
-            <select
-              className="bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1"
-              value={staffFilter}
-              onChange={(e) => {
-                setStaffFilter(e.target.value);
-                setCurrentPage(1);
-              }}
-            >
-              <option value="all">Staff</option>
-              {staffList.map((st) => (
-                <option key={st} value={st}>
-                  {st}
-                </option>
-              ))}
-            </select>
-            <UserIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
-          </div>
+              <div className="flex items-center border border-gray-300 rounded px-2.5 py-1.5 bg-white text-xs text-gray-700">
+                <select
+                  className="bg-transparent outline-none text-xs text-gray-700 cursor-pointer pr-1"
+                  value={staffFilter}
+                  onChange={(e) => {
+                    setStaffFilter(e.target.value);
+                    resetPage();
+                  }}
+                >
+                  <option value="all">Staff</option>
+                  {staffList.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+                <UserIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+              </div>
+            </>
+          )}
 
-          {/* Action Icon Buttons */}
           <div className="flex items-center gap-1.5 ml-auto">
             <button
-              title="Filter"
-              className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
-            >
-              <Filter className="w-3.5 h-3.5" />
-            </button>
-            <button
               title="Refresh"
-              onClick={() => window.location.reload()}
+              onClick={() => (onRefresh ? onRefresh() : window.location.reload())}
               className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
             >
               <RefreshCw className="w-3.5 h-3.5" />
             </button>
-            <button
-              title="Column Visibility"
-              className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
-            >
-              <Eye className="w-3.5 h-3.5" />
-            </button>
-
-            {/* Main Action Button */}
-            {subTab === 'proforma_invoice' && (
-              <button
-                onClick={() => onOpenAdd('proforma_invoice')}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ Add Proforma Invoice</span>
-              </button>
+            {isOrderView && (
+              <div className="relative" ref={colsRef}>
+                <button
+                  title="Column Visibility"
+                  onClick={() => setColsOpen((v) => !v)}
+                  className="p-1.5 rounded bg-[#1a237e] hover:bg-[#151c65] text-white transition-colors cursor-pointer shadow-2xs"
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
+                {colsOpen && (
+                  <div className="absolute right-0 top-9 z-50 w-48 bg-white rounded-md shadow-xl border border-gray-200 py-2 text-xs">
+                    <div className="px-3 pb-1.5 text-[11px] font-semibold text-gray-500 uppercase">Show columns</div>
+                    {OPTIONAL_COLUMNS.map((c) => (
+                      <label key={c.id} className="flex items-center gap-2 px-3 py-1.5 hover:bg-gray-50 cursor-pointer">
+                        <input type="checkbox" checked={showCol(c.id)} onChange={() => toggleCol(c.id)} className="accent-[#1a237e]" />
+                        {c.label}
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
             )}
 
-            {subTab === 'invoice' && (
-              <button
-                onClick={() => onOpenAdd('invoice')}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ Add Invoice</span>
-              </button>
-            )}
-
-            {subTab === 'payments' && (
-              <button
-                onClick={onOpenRecordPayment}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ Record Payment</span>
-              </button>
-            )}
-
-            {subTab === 'inventory' && (
-              <button
-                onClick={onOpenAddInventory}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span>+ Add Product</span>
-              </button>
-            )}
+            {subTab === 'proforma_invoice' && addBtn('Add Proforma Invoice', () => onOpenAdd('proforma_invoice'))}
+            {subTab === 'invoice' && addBtn('Add Invoice', () => onOpenAdd('invoice'))}
+            {subTab === 'payments' && addBtn('Record Payment', onOpenRecordPayment)}
           </div>
         </div>
 
-        {/* ── STATUS TABS BAR (When in Proforma or Invoice view) ── */}
+        {/* ── Totals (top-left) ── */}
+        {subTab === 'proforma_invoice' && (
+          <TotalsStrip
+            items={[
+              { label: 'Total', value: totalAmount, tone: 'blue' },
+              { label: 'Converted', value: convertedAmount, tone: 'green' },
+              { label: 'Open', value: openAmount, tone: 'amber' },
+            ]}
+          />
+        )}
+        {subTab === 'invoice' && (
+          <TotalsStrip
+            items={[
+              { label: 'Total', value: sum(activeOrders), tone: 'blue' },
+              { label: 'Paid', value: paidAmount, tone: 'green' },
+              { label: 'Due', value: dueAmount, tone: 'amber' },
+            ]}
+          />
+        )}
+        {subTab === 'payments' && <TotalsStrip items={[{ label: 'Total', value: paymentsTotal, tone: 'green' }]} />}
+
+        {/* ── Status tabs ── */}
         {isOrderView && (
           <div className="w-full bg-white px-4 py-2 border-b border-gray-200 flex items-center gap-2 overflow-x-auto">
             <button
               onClick={() => {
                 setStatusFilter('all');
-                setCurrentPage(1);
+                resetPage();
               }}
               className={`px-3 py-0.5 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                statusFilter === 'all'
-                  ? 'bg-[#1a237e] text-white border-transparent shadow-2xs'
-                  : 'bg-white text-blue-600 border-blue-500 hover:opacity-85'
+                statusFilter === 'all' ? 'bg-[#1a237e] text-white border-transparent shadow-2xs' : 'bg-white text-blue-600 border-blue-500 hover:opacity-85'
               }`}
             >
-              <span>All</span>
-              <span className="ml-1.5">{orderStatusCounts.all}</span>
+              All <span className="ml-1.5">{baseFiltered.length}</span>
             </button>
-
-            <button
-              onClick={() => {
-                setStatusFilter('open');
-                setCurrentPage(1);
-              }}
-              className={`px-3 py-0.5 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                statusFilter === 'open'
-                  ? 'bg-[#2196f3] text-white border-transparent shadow-2xs'
-                  : 'bg-white text-[#2196f3] border-[#2196f3] hover:opacity-85'
-              }`}
-            >
-              <span>Open</span>
-              <span className="ml-1.5">{orderStatusCounts.open}</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setStatusFilter('converted');
-                setCurrentPage(1);
-              }}
-              className={`px-3 py-0.5 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                statusFilter === 'converted'
-                  ? 'bg-[#4caf50] text-white border-transparent shadow-2xs'
-                  : 'bg-white text-[#4caf50] border-[#4caf50] hover:opacity-85'
-              }`}
-            >
-              <span>Converted</span>
-              <span className="ml-1.5">{orderStatusCounts.converted}</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setStatusFilter('cancelled');
-                setCurrentPage(1);
-              }}
-              className={`px-3 py-0.5 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
-                statusFilter === 'cancelled'
-                  ? 'bg-[#f44336] text-white border-transparent shadow-2xs'
-                  : 'bg-white text-[#f44336] border-[#f44336] hover:opacity-85'
-              }`}
-            >
-              <span>Cancelled</span>
-              <span className="ml-1.5">{orderStatusCounts.cancelled}</span>
-            </button>
+            {statusTabs.map((k) => (
+              <button
+                key={k}
+                onClick={() => {
+                  setStatusFilter(k);
+                  resetPage();
+                }}
+                className={`px-3 py-0.5 rounded text-xs font-bold whitespace-nowrap transition-all cursor-pointer border ${
+                  statusFilter === k ? `${STATUS_META[k].tabActive} text-white border-transparent shadow-2xs` : `bg-white ${STATUS_META[k].tab} hover:opacity-85`
+                }`}
+              >
+                {STATUS_META[k].label} <span className="ml-1.5">{statusCounts[k] || 0}</span>
+              </button>
+            ))}
           </div>
         )}
 
-        {/* ── INVOICES / PROFORMA TABLE ── */}
+        {/* ── Proforma Invoices / Invoices table ── */}
         {isOrderView && (
           <div className="w-full flex-1 overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="bg-[#f8fafc] border-b border-gray-200 text-gray-600 font-semibold text-xs">
                 <tr>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>Date</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>ID</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>Contact</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>Items</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>REFERANCE</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>NOTE</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap text-right">
-                    <div className="flex items-center justify-end gap-1.5 text-gray-700">
-                      <span>Amount (₹)</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>Status</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5 text-gray-700">
-                      <span>Staff</span>
-                      <span className="text-gray-400 text-xs">⇅</span>
-                    </div>
-                  </th>
-                  <th className="px-3.5 py-3.5 text-right whitespace-nowrap"></th>
+                  <SortTh k="date" label="Date" />
+                  {showCol('due_date') && <th className="px-3.5 py-3.5 whitespace-nowrap">Due Date</th>}
+                  <SortTh k="id" label="ID" />
+                  <SortTh k="contact" label="Contact" />
+                  {showCol('address') && <th className="px-3.5 py-3.5">Address</th>}
+                  {showCol('territory') && <th className="px-3.5 py-3.5">Territory</th>}
+                  {showCol('gst') && <th className="px-3.5 py-3.5">GST</th>}
+                  <th className="px-3.5 py-3.5 text-center">Items</th>
+                  <SortTh k="note" label="NOTE" />
+                  {showCol('taxable') && <th className="px-3.5 py-3.5 text-right whitespace-nowrap">Taxable (₹)</th>}
+                  {showCol('tax') && <th className="px-3.5 py-3.5 text-right whitespace-nowrap">Tax (₹)</th>}
+                  <SortTh k="amount" label="Amount (₹)" right />
+                  <th className="px-3.5 py-3.5">Status</th>
+                  <SortTh k="staff" label="Staff" />
+                  <th className="px-3.5 py-3.5" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 bg-white">
                 {paginatedOrders.map((order) => {
-                  const prefix =
-                    order.type === 'proforma_invoice' ? 'PFI-' : 'INV-';
-                  const formattedId = order.order_number.startsWith('PFI-') || order.order_number.startsWith('INV-')
-                    ? order.order_number
-                    : `${prefix}${order.order_number}`;
-
+                  const c = contactOf(order);
+                  const st = orderStatusKey(order);
+                  const itemsTip = (order.items || []).map((i) => `${i.product} x ${i.quantity}`).join('\n');
+                  const t =
+                    showCol('taxable') || showCol('tax')
+                      ? calcTotals(order.items || [], order.discount_type || 'fixed', Number(order.discount_value || 0), false)
+                      : null;
                   return (
-                    <tr
-                      key={order.id}
-                      className="hover:bg-blue-50/20 transition-colors cursor-pointer"
-                      onClick={() => onOpenDetail(order)}
-                    >
-                      {/* Date */}
-                      <td className="px-3.5 py-3.5 whitespace-nowrap text-gray-700 font-medium text-xs uppercase">
-                        {formatSalesDate(order.date)}
-                      </td>
-
-                      {/* ID */}
+                    <tr key={order.id} className="hover:bg-blue-50/20 transition-colors cursor-pointer" onClick={() => onOpenDetail(order)}>
+                      <td className="px-3.5 py-3.5 whitespace-nowrap text-gray-700 font-medium">{formatSalesDate(order.date)}</td>
+                      {showCol('due_date') && <td className="px-3.5 py-3.5 whitespace-nowrap text-gray-600">{order.due_date ? formatSalesDate(order.due_date) : ''}</td>}
                       <td className="px-3.5 py-3.5 whitespace-nowrap">
-                        <span className="text-[#1a237e] font-bold font-mono text-xs">
-                          {formattedId}
-                        </span>
+                        <span className="text-[#1a237e] font-bold text-xs">{docLabel(order)}</span>
                       </td>
-
-                      {/* Contact (2 Lines: Name on top with user icon, Company below) */}
                       <td className="px-3.5 py-3.5">
                         <div className="flex items-start gap-1.5">
                           <User className="w-3.5 h-3.5 text-gray-400 shrink-0 mt-0.5" />
                           <div>
-                            <div className="font-semibold text-gray-800 text-xs tracking-tight uppercase max-w-52 truncate">
-                              {order.reference_name || 'Customer'}
+                            <div className="font-semibold text-gray-700 text-xs max-w-52 truncate" title={c.name}>
+                              {c.name || '—'}
                             </div>
-                            <div className="text-gray-500 text-[11px] max-w-52 truncate mt-0.5">
-                              {order.reference_name || '—'}
-                            </div>
+                            {c.company && <div className="text-gray-500 text-[11px] max-w-52 truncate mt-0.5">{c.company}</div>}
                           </div>
                         </div>
                       </td>
-
-                      {/* Items */}
-                      <td className="px-3.5 py-3.5 whitespace-nowrap">
-                        <span className="text-[#1a237e] font-bold text-xs">
-                          {order.items?.length || 1}
+                      {showCol('address') && <td className="px-3.5 py-3.5 text-gray-600 max-w-56 truncate" title={c.address}>{c.address}</td>}
+                      {showCol('territory') && <td className="px-3.5 py-3.5 text-gray-600">{c.territory}</td>}
+                      {showCol('gst') && <td className="px-3.5 py-3.5 text-gray-600 whitespace-nowrap">{c.gst}</td>}
+                      <td className="px-3.5 py-3.5 text-center">
+                        <span className="text-[#1a237e] font-bold text-xs cursor-help" title={itemsTip}>
+                          {(order.items || []).length}
                         </span>
                       </td>
-
-                      {/* REFERANCE */}
-                      <td className="px-3.5 py-3.5 whitespace-nowrap">
-                        <span className="border border-gray-400 text-gray-700 px-2 py-0.5 rounded text-[11px] font-semibold tracking-wide uppercase inline-block">
-                          {order.staff_name || 'ISHA VORA'}
+                      <td className="px-3.5 py-3.5 text-gray-600 text-xs max-w-40">
+                        <span className="truncate block max-w-40" title={order.custom_fields?.note || order.notes || ''}>
+                          {order.custom_fields?.note || order.notes || ''}
                         </span>
                       </td>
-
-                      {/* NOTE */}
-                      <td className="px-3.5 py-3.5 text-gray-600 text-xs max-w-36">
-                        <span className="truncate block max-w-36">
-                          {order.notes || ''}
-                        </span>
-                      </td>
-
-                      {/* Amount (₹) */}
-                      <td className="px-3.5 py-3.5 whitespace-nowrap text-right font-semibold text-gray-800 text-xs">
-                        {formatCurrencyINR(order.total_amount)}
-                      </td>
-
-                      {/* Status */}
+                      {showCol('taxable') && <td className="px-3.5 py-3.5 text-right">{fmtINR((order.items || []).length ? t?.taxable : order.taxable_amount)}</td>}
+                      {showCol('tax') && <td className="px-3.5 py-3.5 text-right">{fmtINR((order.items || []).length ? t?.tax : order.total_tax)}</td>}
+                      <td className="px-3.5 py-3.5 whitespace-nowrap text-right font-semibold text-gray-800">{fmtINR(order.total_amount)}</td>
                       <td className="px-3.5 py-3.5 whitespace-nowrap">
-                        {getOrderStatusPill(order.status)}
+                        <span className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${STATUS_META[st].pill}`}>
+                          {STATUS_META[st].label}
+                          {st === 'converted' && <ArrowLeftRight className="w-3 h-3" />}
+                        </span>
+                        {order.type === 'invoice' && order.dispatch && st !== 'cancelled' && (
+                          <div
+                            title={order.dispatch.status === 'done' ? [order.dispatch.courier, order.dispatch.tracking_no].filter(Boolean).join(' · ') : 'Waiting for the dispatch department'}
+                            className={`mt-1 text-[10px] font-semibold ${order.dispatch.status === 'done' ? 'text-emerald-600' : 'text-amber-600'}`}
+                          >
+                            {order.dispatch.status === 'done' ? 'Dispatch Done' : 'Dispatch Pending'}
+                          </div>
+                        )}
                       </td>
-
-                      {/* Staff Avatar (Soft Lavender / Blue background, dark blue letters) */}
                       <td className="px-3.5 py-3.5 whitespace-nowrap">
                         <div
                           title={order.staff_name || 'Unassigned'}
@@ -1100,56 +807,52 @@ export const SalesList: React.FC<SalesListProps> = ({
                           {getInitials(order.staff_name)}
                         </div>
                       </td>
-
-                      {/* Actions */}
-                      <td
-                        className="px-3.5 py-3.5 whitespace-nowrap text-right"
-                        onClick={(e) => e.stopPropagation()}
-                      >
+                      <td className="px-3.5 py-3.5 whitespace-nowrap text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          {/* Info Icon */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenDetail(order);
-                            }}
-                            title="View Details"
-                            className="p-1 rounded hover:bg-blue-50 text-[#1a237e] transition-colors cursor-pointer"
-                          >
-                            <Info className="w-4 h-4 text-[#1a237e]" />
+                          <button onClick={() => onOpenDetail(order)} title="View" className="p-1 rounded hover:bg-blue-50 text-[#1a237e] cursor-pointer">
+                            <Info className="w-4 h-4" />
                           </button>
-                          {/* Quick send icon (paper-plane) in blue */}
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              onOpenDetail(order);
-                            }}
-                            title="Send Document"
-                            className="p-1 rounded hover:bg-blue-50 text-[#1a237e] transition-colors cursor-pointer"
-                          >
-                            <Send className="w-4 h-4 text-[#1a237e]" />
-                          </button>
-                          {/* Three dots dropdown menu */}
+                          <SendMenu order={order} contact={c} company={company} />
                           <OrderRowActions
                             order={order}
-                            onOpenView={onOpenDetail}
-                            onDownload={downloadOrderDocument}
-                            onOpenEdit={onOpenEdit}
-                            onRequestCancel={(ord) => setCancelModalOrder(ord)}
+                            onView={() => onOpenDetail(order)}
+                            onDownload={() => printOrderDocument(order, c, company)}
+                            onEdit={() => onOpenEdit(order)}
+                            onConvert={onRequestConvert ? () => onRequestConvert(order) : undefined}
+                            onRecordPayment={onRecordPaymentFor ? () => onRecordPaymentFor(order) : undefined}
+                            onCancel={onRequestCancel ? () => onRequestCancel(order) : undefined}
+                            onReopen={
+                              onUpdateStatus
+                                ? async () => {
+                                    if (await confirmDialog(`Re-open Proforma Invoice ${docLabel(order)}?`, { title: 'Re-Open', confirmText: 'Re-Open', danger: false }))
+                                      await onUpdateStatus(order.id, 'open');
+                                  }
+                                : undefined
+                            }
+                            onDelete={
+                              canDelete && onDeleteOrder
+                                ? async () => {
+                                    if (
+                                      await confirmDialog(
+                                        `Delete ${order.type === 'invoice' ? 'Invoice' : 'Proforma Invoice'} ${docLabel(order)} permanently?${
+                                          order.type === 'invoice' ? ' Its payments are deleted too.' : ''
+                                        } This cannot be undone.`
+                                      )
+                                    )
+                                      onDeleteOrder(order.id);
+                                  }
+                                : undefined
+                            }
                           />
                         </div>
                       </td>
                     </tr>
                   );
                 })}
-
                 {paginatedOrders.length === 0 && (
                   <tr>
-                    <td
-                      colSpan={10}
-                      className="text-center py-16 text-gray-400 text-xs"
-                    >
-                      No {getSubTabTitle().toLowerCase()} match your current search or filters.
+                    <td colSpan={9 + optionalColCount} className="text-center py-16 text-gray-400 text-xs">
+                      No {subTitle.toLowerCase()} match your current search or filters.
                     </td>
                   </tr>
                 )}
@@ -1158,54 +861,70 @@ export const SalesList: React.FC<SalesListProps> = ({
           </div>
         )}
 
-        {/* ── PAYMENTS TABLE ── */}
+        {/* ── Payments table ── */}
         {subTab === 'payments' && (
           <div className="w-full flex-1 overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-[#f8fafc] border-b border-gray-200 text-gray-600 font-semibold text-xs">
+              <thead className="bg-[#f8fafc] border-b border-gray-200 text-gray-700 font-semibold text-xs">
                 <tr>
-                  <th className="px-3.5 py-3.5">Payment #</th>
-                  <th className="px-3.5 py-3.5">Invoice / Sales #</th>
-                  <th className="px-3.5 py-3.5">Contact Name</th>
+                  <th className="px-3.5 py-3.5">Date</th>
+                  <th className="px-3.5 py-3.5">Invoice</th>
+                  <th className="px-3.5 py-3.5">Contact</th>
                   <th className="px-3.5 py-3.5">Mode</th>
                   <th className="px-3.5 py-3.5 text-right">Amount (₹)</th>
-                  <th className="px-3.5 py-3.5">Date</th>
                   <th className="px-3.5 py-3.5">Staff</th>
+                  <th className="px-3.5 py-3.5" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 bg-white">
-                {paginatedPayments.map((p) => (
-                  <tr key={p.id} className="hover:bg-blue-50/20 transition-colors">
-                    <td className="px-3.5 py-3.5 font-mono font-bold text-[#1a237e]">
-                      {p.payment_number}
-                    </td>
-                    <td className="px-3.5 py-3.5 font-semibold text-gray-700">
-                      {p.sales_id}
-                    </td>
-                    <td className="px-3.5 py-3.5 text-gray-800 font-medium">
-                      {p.contact_name}
-                    </td>
-                    <td className="px-3.5 py-3.5">
-                      <span className="px-2 py-0.5 rounded text-[11px] font-semibold bg-gray-100 text-gray-700">
-                        {p.mode}
-                      </span>
-                    </td>
-                    <td className="px-3.5 py-3.5 text-right font-bold text-gray-900">
-                      ₹{formatCurrencyINR(p.amount)}
-                    </td>
-                    <td className="px-3.5 py-3.5 text-gray-600">
-                      {formatSalesDate(p.date)}
-                    </td>
-                    <td className="px-3.5 py-3.5 whitespace-nowrap">
-                      <div
-                        title={p.staff_name || 'Staff'}
-                        className="w-8 h-8 rounded-full bg-[#e8eaf6] text-[#3949ab] text-xs font-bold flex items-center justify-center uppercase shrink-0"
-                      >
-                        {getInitials(p.staff_name)}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {paginatedPayments.map((p) => {
+                  const ord = findOrderByLabel(p.sales_id);
+                  return (
+                    <tr key={p.id} className="hover:bg-blue-50/20 transition-colors">
+                      <td className="px-3.5 py-3.5 text-gray-700">{formatSalesDate(p.date)}</td>
+                      <td className="px-3.5 py-3.5">
+                        {ord ? (
+                          <button onClick={() => onOpenDetail(ord)} className="font-bold text-[#1a237e] hover:underline cursor-pointer">
+                            {p.sales_id}
+                          </button>
+                        ) : (
+                          <span className="font-bold text-gray-700">{p.sales_id}</span>
+                        )}
+                      </td>
+                      <td className="px-3.5 py-3.5">
+                        <div className="font-semibold text-gray-700">{p.contact_name}</div>
+                        {p.company_name && p.company_name !== p.contact_name && <div className="text-[11px] text-gray-500">{p.company_name}</div>}
+                      </td>
+                      <td className="px-3.5 py-3.5">
+                        <span className="px-2 py-0.5 rounded text-[11px] border border-gray-400 text-gray-700">{p.mode}</span>
+                      </td>
+                      <td className="px-3.5 py-3.5 text-right font-bold text-gray-900">{fmtINR(p.amount)}</td>
+                      <td className="px-3.5 py-3.5 whitespace-nowrap">
+                        <div
+                          title={p.staff_name || 'Staff'}
+                          className="w-8 h-8 rounded-full bg-[#e8eaf6] text-[#3949ab] text-xs font-bold flex items-center justify-center uppercase shrink-0"
+                        >
+                          {getInitials(p.staff_name)}
+                        </div>
+                      </td>
+                      <td className="px-3.5 py-3.5 text-right">
+                        {/* "..." → Edit (mode / amount / date / payment status) · Delete */}
+                        {onEditPayment && (
+                          <PaymentRowMenu
+                            onEdit={() => onEditPayment(p.id)}
+                            onDelete={
+                              canDelete && onDeletePayment
+                                ? async () => {
+                                    if (await confirmDialog(`Delete payment of ₹${fmtINR(p.amount)} against ${p.sales_id}?`)) onDeletePayment(p.id);
+                                  }
+                                : undefined
+                            }
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
                 {filteredPayments.length === 0 && (
                   <tr>
                     <td colSpan={7} className="text-center py-16 text-gray-400 text-xs">
@@ -1218,169 +937,56 @@ export const SalesList: React.FC<SalesListProps> = ({
           </div>
         )}
 
-        {/* ── INVENTORY TABLE ── */}
-        {subTab === 'inventory' && (
-          <div className="w-full flex-1 overflow-x-auto">
-            <table className="w-full text-left text-xs border-collapse">
-              <thead className="bg-[#f8fafc] border-b border-gray-200 text-gray-600 font-semibold text-xs">
-                <tr>
-                  <th className="px-3.5 py-3.5">Item Name</th>
-                  <th className="px-3.5 py-3.5">SKU</th>
-                  <th className="px-3.5 py-3.5">Category</th>
-                  <th className="px-3.5 py-3.5 text-center">In Stock</th>
-                  <th className="px-3.5 py-3.5 text-right">Rate (₹)</th>
-                  <th className="px-3.5 py-3.5">Status</th>
-                  <th className="px-3.5 py-3.5 text-right">Action</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-100 bg-white">
-                {paginatedInventory.map((item) => (
-                  <tr key={item.id} className="hover:bg-blue-50/20 transition-colors">
-                    <td className="px-3.5 py-3.5 font-bold text-gray-900">
-                      {item.name}
-                    </td>
-                    <td className="px-3.5 py-3.5 font-mono text-gray-600">
-                      {item.sku}
-                    </td>
-                    <td className="px-3.5 py-3.5 text-gray-600">
-                      {item.category}
-                    </td>
-                    <td className="px-3.5 py-3.5 text-center font-bold text-sm text-[#1a237e]">
-                      {item.quantity} {item.unit}
-                    </td>
-                    <td className="px-3.5 py-3.5 text-right font-semibold text-gray-800">
-                      ₹{formatCurrencyINR(item.rate)}
-                    </td>
-                    <td className="px-3.5 py-3.5">
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-[11px] font-semibold ${
-                          item.quantity > item.min_stock
-                            ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
-                            : 'bg-rose-50 text-rose-700 border border-rose-200'
-                        }`}
-                      >
-                        {item.status}
-                      </span>
-                    </td>
-                    <td className="px-3.5 py-3.5 text-right whitespace-nowrap">
-                      <button
-                        onClick={() => setDetailInventoryItem(item)}
-                        title="View Product Details"
-                        className="p-1.5 rounded hover:bg-blue-50 text-[#1a237e] transition-colors cursor-pointer"
-                      >
-                        <Info className="w-4 h-4 text-[#1a237e]" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-                {filteredInventory.length === 0 && (
-                  <tr>
-                    <td colSpan={7} className="text-center py-16 text-gray-400 text-xs">
-                      No inventory items found.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* ── BOTTOM SUMMARY BAR & PAGINATION ── */}
-        <div className="w-full px-4 py-3 bg-white border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500">
-          {/* Left: Download All Button & Order Summary Pills */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <button
-              onClick={handleDownloadAll}
-              title={`Download all ${getSubTabTitle()} in Excel format`}
-              className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#1a237e] hover:bg-[#283593] text-white text-xs font-semibold rounded shadow-sm transition-colors cursor-pointer"
-            >
-              <Download className="w-4 h-4" />
-              <span>Download All</span>
-            </button>
-
-            {isOrderView && (
-              <div className="flex items-center gap-2 flex-wrap">
-                <div className="px-3 py-1 rounded bg-blue-50 text-[#1a237e] border border-blue-200 font-bold text-xs">
-                  <span>Total </span>
-                  <span className="font-mono">₹{formatCurrencyINR(totalAmount)}</span>
-                </div>
-                <div className="px-3 py-1 rounded bg-emerald-50 text-[#059669] border border-emerald-200 font-bold text-xs">
-                  <span>Converted </span>
-                  <span className="font-mono">₹{formatCurrencyINR(convertedAmount)}</span>
-                </div>
-                <div className="px-3 py-1 rounded bg-amber-50 text-[#d97706] border border-amber-200 font-bold text-xs">
-                  <span>Open </span>
-                  <span className="font-mono">₹{formatCurrencyINR(openAmount)}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Right: Showing text, Page size dropdown, Page navigation */}
+        {/* ── Pagination (totals are shown at the top-left) ── */}
+        <div className="w-full px-4 py-3 bg-white border-t border-gray-200 flex flex-wrap items-center justify-end gap-3 text-xs text-gray-500">
           <div className="flex flex-wrap items-center gap-3">
-            <span className="text-gray-500 text-xs">
-              Showing {totalItems === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1} -{' '}
-              {Math.min(currentPage * itemsPerPage, totalItems)} of{' '}
-              {totalItems.toLocaleString()}
+            <span>
+              Showing {totalItems === 0 ? 0 : (page - 1) * itemsPerPage + 1} - {Math.min(page * itemsPerPage, totalItems)} of {totalItems.toLocaleString()}
             </span>
-
-            {/* Page size dropdown */}
             <select
               value={itemsPerPage}
               onChange={(e) => {
                 setItemsPerPage(Number(e.target.value));
-                setCurrentPage(1);
+                resetPage();
               }}
-              className="border border-gray-300 rounded px-2 py-1 text-xs text-gray-700 bg-white focus:outline-none focus:ring-1 focus:ring-[#1a237e] cursor-pointer"
+              className="border border-gray-300 rounded px-2 py-1 text-xs text-gray-700 bg-white cursor-pointer"
             >
-              <option value={10}>10</option>
-              <option value={25}>25</option>
-              <option value={50}>50</option>
-              <option value={100}>100</option>
+              {[10, 25, 50, 100].map((n) => (
+                <option key={n} value={n}>
+                  {n}
+                </option>
+              ))}
             </select>
-
-            {/* Page navigation buttons */}
             <div className="flex items-center gap-1">
               <button
-                disabled={currentPage === 1}
-                onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                className="min-w-[28px] h-7 px-1.5 rounded flex items-center justify-center text-blue-600 hover:bg-gray-100 disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
+                disabled={page === 1}
+                onClick={() => setCurrentPage(Math.max(1, page - 1))}
+                className="min-w-[28px] h-7 px-1.5 rounded flex items-center justify-center text-blue-600 hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
                 title="Previous page"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
-
-              {getPageNumbers(currentPage, totalPages).map((p, idx) => {
-                if (typeof p === 'string') {
-                  return (
-                    <span
-                      key={`ellipsis-${idx}`}
-                      className="px-1 text-gray-400 select-none flex items-center justify-center text-xs"
-                    >
-                      ...
-                    </span>
-                  );
-                }
-                const isActive = p === currentPage;
-                return (
+              {getPageNumbers(page, totalPages).map((p, idx) =>
+                typeof p === 'string' ? (
+                  <span key={`e-${idx}`} className="px-1 text-gray-400">
+                    ...
+                  </span>
+                ) : (
                   <button
-                    key={`page-${p}`}
+                    key={`p-${p}`}
                     onClick={() => setCurrentPage(p)}
-                    className={`min-w-[28px] h-7 px-2 rounded flex items-center justify-center text-xs transition-colors cursor-pointer ${
-                      isActive
-                        ? 'bg-[#1a237e] text-white font-semibold shadow-xs'
-                        : 'text-blue-600 hover:bg-gray-100 font-normal'
+                    className={`min-w-[28px] h-7 px-2 rounded flex items-center justify-center text-xs cursor-pointer ${
+                      p === page ? 'bg-[#1a237e] text-white font-semibold' : 'text-blue-600 hover:bg-gray-100'
                     }`}
                   >
                     {p}
                   </button>
-                );
-              })}
-
+                )
+              )}
               <button
-                disabled={currentPage === totalPages || totalItems === 0}
-                onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                className="min-w-[28px] h-7 px-1.5 rounded flex items-center justify-center text-blue-600 hover:bg-gray-100 disabled:text-gray-300 disabled:hover:bg-transparent disabled:cursor-not-allowed cursor-pointer transition-colors"
+                disabled={page === totalPages || totalItems === 0}
+                onClick={() => setCurrentPage(Math.min(totalPages, page + 1))}
+                className="min-w-[28px] h-7 px-1.5 rounded flex items-center justify-center text-blue-600 hover:bg-gray-100 disabled:text-gray-300 disabled:cursor-not-allowed cursor-pointer"
                 title="Next page"
               >
                 <ChevronRight className="w-4 h-4" />
@@ -1390,21 +996,6 @@ export const SalesList: React.FC<SalesListProps> = ({
         </div>
       </div>
 
-      {/* ── CONFIRMATION ALERT DIALOGUE FOR CANCEL PROFORMA INVOICE ── */}
-      <CancelOrderModal
-        order={cancelModalOrder}
-        isOpen={!!cancelModalOrder}
-        onClose={() => setCancelModalOrder(null)}
-        onConfirm={handleConfirmCancelOrder}
-        isCancelling={isCancellingOrder}
-      />
-
-      {/* ── INVENTORY PRODUCT DETAILS MODAL ── */}
-      <InventoryDetailModal
-        item={detailInventoryItem}
-        isOpen={!!detailInventoryItem}
-        onClose={() => setDetailInventoryItem(null)}
-      />
     </div>
   );
 };

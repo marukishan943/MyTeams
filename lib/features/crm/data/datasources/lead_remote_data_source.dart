@@ -46,26 +46,41 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
 
   String? get _userId => supabaseClient.auth.currentUser?.id;
 
+  // Supabase/PostgREST returns at most 1000 rows per request, so page through.
+  static const int _pageSize = 1000;
+  static const String _leadColumns =
+      'id,lead_number,staff_name,name,company,phone,email,website,gst,territory,address,'
+      'city,state,pincode,country,date,source,stage,rating,title,value,note,visit_images,'
+      'is_closed,created_at,updated_at';
+
   @override
   Future<List<LeadModel>> getLeads({LeadStage? stage, bool? isClosed}) async {
-    var query = supabaseClient.from('leads').select('*');
+    final all = <LeadModel>[];
+    for (var from = 0;; from += _pageSize) {
+      var query = supabaseClient.from('leads').select(_leadColumns);
 
-    if (_userId != null) {
-      // If user is authenticated, query user's leads (or let RLS handle it)
-      query = query.or('user_id.eq.$_userId,user_id.is.null');
-    }
+      if (_userId != null) {
+        // If user is authenticated, query user's leads (or let RLS handle it)
+        query = query.or('user_id.eq.$_userId,user_id.is.null');
+      }
+      if (stage != null) {
+        query = query.eq('stage', stage.name);
+      }
+      if (isClosed != null) {
+        query = query.eq('is_closed', isClosed);
+      }
 
-    if (stage != null) {
-      query = query.eq('stage', stage.name);
+      final response = await query
+          .order('date', ascending: false)
+          .order('created_at', ascending: false)
+          .range(from, from + _pageSize - 1);
+      final page = (response as List<dynamic>)
+          .map((json) => LeadModel.fromJson(json as Map<String, dynamic>))
+          .toList();
+      all.addAll(page);
+      if (page.length < _pageSize) break;
     }
-    if (isClosed != null) {
-      query = query.eq('is_closed', isClosed);
-    }
-
-    final response = await query.order('created_at', ascending: false);
-    return (response as List<dynamic>)
-        .map((json) => LeadModel.fromJson(json as Map<String, dynamic>))
-        .toList();
+    return all;
   }
 
   @override
@@ -85,13 +100,10 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       json['user_id'] = _userId;
     }
     
-    // Auto-generate sequential lead number if empty
+    // Empty lead number -> the database trigger (trg_set_lead_number) assigns
+    // the next sequential number, continuing from the migrated UpTeams IDs.
     if (lead.leadNumber.isEmpty) {
-      final count = await supabaseClient
-          .from('leads')
-          .select('id')
-          .count(CountOption.exact);
-      json['lead_number'] = ((count.count) + 1).toString().padLeft(3, '0');
+      json['lead_number'] = '';
     }
 
     final response = await supabaseClient
@@ -121,14 +133,19 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
 
   @override
   Future<LeadStats> getLeadStats() async {
-    final response = await supabaseClient
-        .from('leads')
-        .select('stage');
-
-    final list = response as List<dynamic>;
+    final list = <dynamic>[];
+    for (var from = 0;; from += _pageSize) {
+      final page = await supabaseClient
+          .from('leads')
+          .select('stage')
+          .range(from, from + _pageSize - 1) as List<dynamic>;
+      list.addAll(page);
+      if (page.length < _pageSize) break;
+    }
     int newCount = 0;
     int contactedCount = 0;
     int proposalSentCount = 0;
+    int sampleSentCount = 0;
     int disqualifiedCount = 0;
     int convertedCount = 0;
 
@@ -137,6 +154,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       if (stage == LeadStage.newLead.name) newCount++;
       if (stage == LeadStage.contacted.name) contactedCount++;
       if (stage == LeadStage.proposalSent.name) proposalSentCount++;
+      if (stage == LeadStage.sampleSent.name) sampleSentCount++;
       if (stage == LeadStage.disqualified.name) disqualifiedCount++;
       if (stage == LeadStage.converted.name) convertedCount++;
     }
@@ -145,6 +163,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       newCount: newCount,
       contactedCount: contactedCount,
       proposalSentCount: proposalSentCount,
+      sampleSentCount: sampleSentCount,
       disqualifiedCount: disqualifiedCount,
       convertedCount: convertedCount,
     );

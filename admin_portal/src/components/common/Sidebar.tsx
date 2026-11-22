@@ -10,6 +10,8 @@ import {
   LogOut,
   Building2,
   ChevronRight,
+  ShoppingCart,
+  ShieldCheck,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { ModuleVisibilityConfig } from '../../types/crm';
@@ -19,7 +21,8 @@ interface SidebarProps {
   setCurrentTab: (tab: string) => void;
   isOpen: boolean;
   onCloseMobile: () => void;
-  counts: {
+  /** no longer shown (counts were removed from the sidebar) */
+  counts?: {
     leads: number;
     customers: number;
     sales: number;
@@ -27,6 +30,8 @@ interface SidebarProps {
   };
   moduleVisibility: ModuleVisibilityConfig;
   onOpenModuleVisibility?: () => void;
+  /** Settings → Roles → Purchase is ticked for the signed-in user's role */
+  canSeePurchase?: boolean;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -34,9 +39,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setCurrentTab,
   isOpen,
   onCloseMobile,
-  counts,
   moduleVisibility,
   onOpenModuleVisibility: _onOpenModuleVisibility,
+  canSeePurchase = false,
 }) => {
   const { user, logout } = useAuth();
 
@@ -50,7 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         }
       }
     } catch (_) {}
-    return user?.company || 'IV SQUARE STRUCTURE INDIA PVT LTD';
+    return user?.company || '';
   });
 
   useEffect(() => {
@@ -78,6 +83,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
     };
   }, [user?.company]);
 
+  // days until the company's subscription ends (null = no expiry date)
+  const daysLeft = (() => {
+    if (!user?.valid_until) return null;
+    const [y, m, d] = user.valid_until.slice(0, 10).split('-').map(Number);
+    const end = new Date(y, m - 1, d);
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    return Math.round((end.getTime() - today.getTime()) / 86400000);
+  })();
+
   const navItems = [
     {
       id: 'dashboard',
@@ -89,25 +104,31 @@ export const Sidebar: React.FC<SidebarProps> = ({
       id: 'leads',
       label: 'Leads',
       icon: Target,
-      badge: counts.leads,
+      badge: null,
     },
     {
       id: 'customers',
       label: 'Customers',
       icon: Users,
-      badge: counts.customers,
+      badge: null,
     },
     {
       id: 'sales',
       label: 'Sales & Invoices',
       icon: FileText,
-      badge: counts.sales,
+      badge: null,
+    },
+    {
+      id: 'purchase',
+      label: 'Purchase',
+      icon: ShoppingCart,
+      badge: null,
     },
     {
       id: 'expenses',
       label: 'Expenses',
       icon: Receipt,
-      badge: counts.expenses,
+      badge: null,
     },
     {
       id: 'reports',
@@ -121,10 +142,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
       icon: Settings,
       badge: null,
     },
+    {
+      id: 'platform',
+      label: 'Companies',
+      icon: ShieldCheck,
+      badge: null,
+    },
   ];
 
   const visibleNavItems = navItems.filter((item) => {
     if (item.id === 'dashboard') return true;
+    // platform owner only: every company, user limits, validity
+    if (item.id === 'platform') return !!user?.is_platform_admin;
+    // Purchase (vendors, bills, stock out): as set for the user's role in Settings → Roles
+    if (item.id === 'purchase') return canSeePurchase;
     return moduleVisibility[item.id as keyof ModuleVisibilityConfig] ?? true;
   });
 
@@ -139,18 +170,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
       )}
 
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-40 w-56 bg-[#1e2837] text-gray-300 flex flex-col transition-transform duration-200 ease-in-out lg:translate-x-0 ${
+        className={`fixed top-0 bottom-0 left-0 z-40 w-[168px] bg-[#1e2837] text-gray-300 flex flex-col transition-transform duration-200 ease-in-out lg:translate-x-0 ${
           isOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
         {/* Brand Header */}
-        <div className="h-16 flex items-center px-4 bg-[#18202c] border-b border-gray-800/80">
-          <div className="flex items-center space-x-3">
-            <div className="w-9 h-9 rounded-lg bg-[#3949ab] flex items-center justify-center text-white font-bold text-lg shadow-sm">
+        <div className="h-16 flex items-center px-3 bg-[#18202c] border-b border-gray-800/80">
+          <div className="flex items-center space-x-2">
+            <div className="w-8 h-8 rounded-lg bg-[#3949ab] flex items-center justify-center text-white font-bold text-lg shadow-sm">
               MT
             </div>
             <div>
-              <span className="font-bold text-white text-lg tracking-wide">
+              <span className="font-bold text-white text-base tracking-wide">
                 MY TEAMS
               </span>
               <span className="block text-[10px] text-gray-400 uppercase tracking-widest font-semibold">
@@ -161,18 +192,18 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* User Profile Card (MyTeams Style) */}
-        <div className="p-3 mx-2.5 my-2.5 rounded-lg bg-[#263346]/60 border border-gray-700/40">
-          <div className="flex items-center space-x-3">
-            <div className="w-10 h-10 rounded-full bg-[#3949ab] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-xs">
+        <div className="p-2 mx-2 my-2 rounded-lg bg-[#263346]/60 border border-gray-700/40">
+          <div className="flex items-center space-x-2">
+            <div className="w-8 h-8 rounded-full bg-[#3949ab] text-white flex items-center justify-center font-bold text-sm shrink-0 shadow-xs">
               AA
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-white truncate">
+              <p className="text-xs font-semibold text-white truncate">
                 {user?.name || 'ADMIN ADMIN'}
               </p>
-              <p className="text-xs text-gray-400 truncate flex items-center gap-1 mt-0.5">
+              <p className="text-[10px] text-gray-400 truncate flex items-center gap-1 mt-0.5">
                 <Building2 className="w-3 h-3 shrink-0" />
-                <span className="truncate">
+                <span className="truncate" title={companyName}>
                   {companyName}
                 </span>
               </p>
@@ -181,8 +212,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         {/* Navigation Section */}
-        <div className="px-2.5 py-1.5 flex-1 overflow-y-auto space-y-0.5">
-          <div className="px-3 py-1.5 text-[11px] font-semibold text-gray-400 uppercase tracking-wider">
+        <div className="px-2 py-1.5 flex-1 overflow-y-auto space-y-0.5">
+          <div className="px-2.5 py-1.5 text-[10px] font-semibold text-gray-400 uppercase tracking-wider">
             Main Menu
           </div>
           {visibleNavItems.map((item) => {
@@ -195,37 +226,53 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   setCurrentTab(item.id);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#3949ab] text-white shadow-sm'
                     : 'text-gray-300 hover:bg-[#263346] hover:text-white'
                 }`}
               >
-                <div className="flex items-center space-x-3">
-                  <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-gray-400'}`} />
-                  <span>{item.label}</span>
+                <div className="flex items-center space-x-2.5 min-w-0">
+                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-gray-400'}`} />
+                  <span className="truncate">{item.label}</span>
                 </div>
-                {item.badge !== null && item.badge !== undefined && (
-                  <span
-                    className={`text-xs px-2 py-0.5 rounded-full font-semibold ${
-                      isActive
-                        ? 'bg-white/20 text-white'
-                        : 'bg-gray-800 text-gray-300'
-                    }`}
-                  >
-                    {item.badge}
-                  </span>
-                )}
               </button>
             );
           })}
         </div>
 
+        {/* Subscription expiry warning (UpTeams "Subscription expiry in N Days") */}
+        {user?.role === 'admin' && daysLeft !== null && daysLeft <= 15 && (
+          <button
+            type="button"
+            onClick={() => {
+              try {
+                sessionStorage.setItem('mt-settings-tab', 'billing');
+              } catch (_) {
+                /* ignore */
+              }
+              setCurrentTab('settings');
+              window.dispatchEvent(new CustomEvent('mt-open-settings-tab', { detail: 'billing' }));
+              onCloseMobile();
+            }}
+            className={`mx-2 mb-2 p-2 rounded-lg text-left text-[11px] cursor-pointer border ${
+              daysLeft <= 7 ? 'bg-rose-500/15 border-rose-400/40 text-rose-200' : 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+            }`}
+            title="Open Billing to renew"
+          >
+            <span className="block">Subscription expiry in</span>
+            <span className="block text-base font-bold leading-tight">
+              {daysLeft <= 0 ? 'Today' : `${daysLeft} Day${daysLeft === 1 ? '' : 's'}`}
+            </span>
+            <span className="block underline">Renew now</span>
+          </button>
+        )}
+
         {/* Footer Logout */}
-        <div className="p-3 border-t border-gray-800/80 bg-[#18202c]">
+        <div className="p-2 border-t border-gray-800/80 bg-[#18202c]">
           <button
             onClick={logout}
-            className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium text-gray-300 hover:bg-rose-500/10 hover:text-rose-400 transition-colors cursor-pointer"
+            className="w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium text-gray-300 hover:bg-rose-500/10 hover:text-rose-400 transition-colors cursor-pointer"
           >
             <div className="flex items-center space-x-3">
               <LogOut className="w-4 h-4 text-gray-400" />

@@ -72,12 +72,8 @@ export const companySettingsService = {
           .update(payload)
           .eq('id', existing.id);
       } else {
-        await supabase.from('company_settings').insert([
-          {
-            company_name: 'IV SQUARE STRUCTURE INDIA PVT LTD',
-            ...payload,
-          },
-        ]);
+        // company_id is filled in by the database (the signed-in user's company)
+        await supabase.from('company_settings').insert([payload]);
       }
     } catch (_) {
       // If company_settings does not exist, silent continue to customer table fallback
@@ -122,7 +118,7 @@ export const companySettingsService = {
             category: 'Other',
             status: 'Active',
             country: 'India',
-            created_by: 'ISUN BEVERAGES',
+            created_by: 'SYSTEM',
             created_at: new Date().toISOString(),
             updated_at: new Date().toISOString(),
           },

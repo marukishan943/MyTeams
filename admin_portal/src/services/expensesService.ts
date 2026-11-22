@@ -1,78 +1,6 @@
 import { supabase } from '../lib/supabase';
 import type { Expense } from '../types/crm';
 
-// Default initial records matching MyTeams inspected data
-const INITIAL_EXPENSES: Expense[] = [
-  {
-    id: 'exp-105',
-    expense_number: '105',
-    staff_name: 'Mehul Ajagya',
-    category: 'Food',
-    amount: 210,
-    approved_amount: 210,
-    date: '2026-10-10',
-    status: 'Pending',
-    note: 'Client meeting lunch in Gondal',
-    receipt_url: '',
-    created_at: '2026-10-10T12:41:00Z',
-  },
-  {
-    id: 'exp-104',
-    expense_number: '104',
-    staff_name: 'Mehul Ajagya',
-    category: 'Travel',
-    units: 14.5,
-    amount: 81,
-    approved_amount: 81,
-    date: '2026-10-09',
-    status: 'Pending',
-    note: 'Visit to Rajkot GIDC Industrial Area',
-    receipt_url: 'https://images.unsplash.com/photo-1554415707-9e49fa747687?w=300',
-    created_at: '2026-10-09T10:15:00Z',
-  },
-  {
-    id: 'exp-103',
-    expense_number: '103',
-    staff_name: 'Mehul Ajagya',
-    category: 'Food',
-    amount: 663,
-    approved_amount: 600,
-    date: '2026-10-09',
-    status: 'Pending',
-    note: 'Dinner with prospective distributor',
-    receipt_url: 'https://images.unsplash.com/photo-1554415707-9e49fa747687?w=300',
-    created_at: '2026-10-09T20:30:00Z',
-  },
-  {
-    id: 'exp-102',
-    expense_number: '102',
-    staff_name: 'Mehul Ajagya',
-    category: 'Travel',
-    units: 24,
-    amount: 135,
-    approved_amount: 135,
-    date: '2026-10-09',
-    status: 'Pending',
-    note: 'Shree Ram Traders visit travel fuel',
-    receipt_url: 'https://images.unsplash.com/photo-1554415707-9e49fa747687?w=300',
-    created_at: '2026-10-09T16:20:00Z',
-  },
-  {
-    id: 'exp-101',
-    expense_number: '101',
-    staff_name: 'Kishan Maru',
-    category: 'Travel',
-    units: 52,
-    amount: 290,
-    approved_amount: 290,
-    date: '2026-10-09',
-    status: 'Approved',
-    note: 'Rajkot to Morbi highway site visit',
-    receipt_url: '',
-    created_at: '2026-10-09T14:10:00Z',
-  },
-];
-
 export const expensesService = {
   async fetchExpenses(): Promise<Expense[]> {
     try {
@@ -81,15 +9,15 @@ export const expensesService = {
         .select('*')
         .order('created_at', { ascending: false });
 
-      if (error || !data || data.length === 0) {
-        // Fallback to local storage or initial expenses
-        const local = localStorage.getItem('myteams_expenses');
-        return local ? JSON.parse(local) : INITIAL_EXPENSES;
+      // The database already returns only what this user may see (own / team / everyone for Admin).
+      // Never fall back to sample data or a list cached by another login on this browser.
+      if (error) {
+        console.warn('Could not load expenses:', error.message);
+        return [];
       }
-      return data;
+      return data || [];
     } catch {
-      const local = localStorage.getItem('myteams_expenses');
-      return local ? JSON.parse(local) : INITIAL_EXPENSES;
+      return [];
     }
   },
 

@@ -1,13 +1,35 @@
-import React, { useState } from 'react';
-import { Lock, Mail, ArrowRight, AlertCircle } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Lock, Mail, ArrowRight, ArrowLeft, Eye, EyeOff, MailCheck } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { rememberMe } from '../../lib/supabase';
+import { AuthShell, AuthMessage, authInputCls, authButtonCls, authLinkCls } from './AuthShell';
+
+type Mode = 'signin' | 'forgot' | 'sent';
+const RESEND_SECONDS = 60;
 
 export const LoginView: React.FC = () => {
-  const { login } = useAuth();
-  const [email, setEmail] = useState('');
+  const { login, notice, clearNotice, requestPasswordReset } = useAuth();
+  const [mode, setMode] = useState<Mode>('signin');
+  const [remember, setRemember] = useState<boolean>(() => rememberMe.get());
+  const [email, setEmail] = useState(() => (rememberMe.get() ? rememberMe.email() : ''));
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [resetEmail, setResetEmail] = useState('');
+  const [cooldown, setCooldown] = useState(0);
+
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setTimeout(() => setCooldown((c) => c - 1), 1000);
+    return () => window.clearTimeout(t);
+  }, [cooldown]);
+
+  const go = (m: Mode) => {
+    setErrorMessage('');
+    clearNotice();
+    setMode(m);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -15,114 +37,205 @@ export const LoginView: React.FC = () => {
       setErrorMessage('Please enter both email and password.');
       return;
     }
-
     setIsLoading(true);
     setErrorMessage('');
-
     try {
-      const res = await login(email, password);
-      if (!res.success) {
-        setErrorMessage(
-          res.error || 'Invalid email or password. Please enter correct credentials.'
-        );
-      }
+      const res = await login(email, password, remember);
+      if (!res.success) setErrorMessage(res.error || 'Invalid email or password. Please enter correct credentials.');
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Login failed.';
-      setErrorMessage(msg);
+      setErrorMessage(err instanceof Error ? err.message : 'Login failed.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  return (
-    <div className="min-h-screen bg-linear-to-br from-[#1e2837] via-[#243348] to-[#18202c] flex flex-col justify-center py-12 sm:px-6 lg:px-8">
-      <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
-        {/* Brand Icon */}
-        <div className="inline-flex items-center justify-center w-16 h-16 rounded-2xl bg-[#3949ab] text-white shadow-xl mb-4 font-black text-2xl tracking-tight">
-          MT
-        </div>
-        <h2 className="text-3xl font-extrabold text-white tracking-tight">
-          MY TEAMS
-        </h2>
-        <p className="mt-1 text-sm text-gray-400">
-          Field Operations & CRM Admin Portal
-        </p>
-      </div>
+  const sendResetLink = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (cooldown > 0) return;
+    setIsLoading(true);
+    setErrorMessage('');
+    try {
+      const res = await requestPasswordReset(resetEmail);
+      if (!res.success) {
+        setErrorMessage(res.error || 'Could not send the reset link.');
+        return;
+      }
+      setResetEmail(resetEmail.trim().toLowerCase());
+      setCooldown(RESEND_SECONDS);
+      setMode('sent');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
-      <div className="mt-8 sm:mx-auto sm:w-full sm:max-w-md px-4 sm:px-0">
-        <div className="bg-white py-8 px-6 shadow-2xl rounded-2xl sm:px-10 border border-gray-100">
-          <div className="mb-6 border-b border-gray-100 pb-4">
-            <h3 className="text-lg font-bold text-gray-900">Admin Authentication</h3>
-            <p className="text-xs text-gray-500 mt-0.5">
-              Sign in to manage Leads, Customers, and Sales orders.
-            </p>
+  /* ── Forgot password: ask for the email ── */
+  if (mode === 'forgot') {
+    return (
+      <AuthShell title="Forgot your password?" subtitle="Enter your login email and we'll send you a link to set a new password.">
+        {errorMessage && <AuthMessage type="error">{errorMessage}</AuthMessage>}
+        <form onSubmit={sendResetLink} className="space-y-4" noValidate>
+          <div>
+            <label htmlFor="reset-email" className="block text-xs font-semibold text-gray-700 mb-1">
+              Email Address
+            </label>
+            <div className="relative rounded-lg shadow-2xs">
+              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+                <Mail className="h-4 w-4" />
+              </div>
+              <input
+                id="reset-email"
+                type="email"
+                autoComplete="username"
+                autoFocus
+                value={resetEmail}
+                onChange={(e) => setResetEmail(e.target.value)}
+                placeholder="you@company.com"
+                className={authInputCls}
+              />
+            </div>
           </div>
-
-          {errorMessage && (
-            <div className="mb-5 p-3.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center space-x-2 animate-in fade-in duration-200">
-              <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
-              <span className="font-semibold">{errorMessage}</span>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Admin Email Address
-              </label>
-              <div className="relative rounded-lg shadow-2xs">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
-                  <Mail className="h-4 w-4" />
-                </div>
-                <input
-                  type="text"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="admin@myteams.com"
-                  className="block w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-[#3949ab] focus:border-[#3949ab] transition-colors"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-gray-700 mb-1">
-                Password
-              </label>
-              <div className="relative rounded-lg shadow-2xs">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
-                  <Lock className="h-4 w-4" />
-                </div>
-                <input
-                  type="password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="block w-full pl-9 pr-3 py-2 text-sm border border-gray-300 rounded-lg focus:outline-hidden focus:ring-2 focus:ring-[#3949ab] focus:border-[#3949ab] transition-colors"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isLoading}
-              className="w-full flex justify-center items-center py-2.5 px-4 border border-transparent rounded-lg shadow-sm text-sm font-semibold text-white bg-[#3949ab] hover:bg-[#303f9f] focus:outline-hidden focus:ring-2 focus:ring-offset-2 focus:ring-[#3949ab] transition-colors disabled:opacity-50 cursor-pointer mt-2"
-            >
-              {isLoading ? (
-                <span>Signing in...</span>
-              ) : (
-                <>
-                  <span>Sign In as Admin</span>
-                  <ArrowRight className="ml-2 w-4 h-4" />
-                </>
-              )}
+          <button type="submit" disabled={isLoading || cooldown > 0} className={authButtonCls}>
+            {isLoading ? 'Sending…' : cooldown > 0 ? `Send again in ${cooldown}s` : 'Send Reset Link'}
+          </button>
+          <div className="text-center">
+            <button type="button" onClick={() => go('signin')} className={`${authLinkCls} inline-flex items-center gap-1`}>
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to sign in
             </button>
-          </form>
+          </div>
+        </form>
+      </AuthShell>
+    );
+  }
+
+  /* ── Forgot password: link sent ── */
+  if (mode === 'sent') {
+    return (
+      <AuthShell title="Check your email" subtitle="Follow the link in the email to set a new password.">
+        {errorMessage && <AuthMessage type="error">{errorMessage}</AuthMessage>}
+        <div className="flex flex-col items-center text-center gap-3">
+          <div className="w-12 h-12 rounded-full bg-emerald-50 border border-emerald-200 flex items-center justify-center">
+            <MailCheck className="w-6 h-6 text-emerald-600" />
+          </div>
+          <p className="text-sm text-gray-700">
+            If <b className="break-all">{resetEmail}</b> belongs to a MyTeams account, a password reset link is on its way.
+          </p>
+          <ul className="text-xs text-gray-500 text-left list-disc pl-5 space-y-1 self-stretch">
+            <li>The link works once and expires after 1 hour.</li>
+            <li>Open it on this device and browser for the smoothest experience.</li>
+            <li>Not in your inbox after a few minutes? Check the Spam or Promotions folder.</li>
+          </ul>
+          <button type="button" onClick={() => sendResetLink()} disabled={isLoading || cooldown > 0} className={`${authButtonCls} mt-2`}>
+            {isLoading ? 'Sending…' : cooldown > 0 ? `Resend link in ${cooldown}s` : 'Resend Link'}
+          </button>
+          <div className="flex justify-between w-full pt-1">
+            <button type="button" onClick={() => go('forgot')} className={authLinkCls}>
+              Use a different email
+            </button>
+            <button type="button" onClick={() => go('signin')} className={`${authLinkCls} inline-flex items-center gap-1`}>
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to sign in
+            </button>
+          </div>
+        </div>
+      </AuthShell>
+    );
+  }
+
+  /* ── Sign in ── */
+  return (
+    <AuthShell title="Admin Authentication" subtitle="Sign in to manage Leads, Customers, and Sales orders.">
+      {notice && <AuthMessage type={notice.type}>{notice.text}</AuthMessage>}
+      {errorMessage && <AuthMessage type="error">{errorMessage}</AuthMessage>}
+
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label htmlFor="login-email" className="block text-xs font-semibold text-gray-700 mb-1">
+            Email Address
+          </label>
+          <div className="relative rounded-lg shadow-2xs">
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+              <Mail className="h-4 w-4" />
+            </div>
+            <input
+              id="login-email"
+              type="email"
+              autoComplete="username"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="you@company.com"
+              className={authInputCls}
+            />
+          </div>
         </div>
 
-        <p className="mt-6 text-center text-xs text-gray-400">
-          IV SQUARE STRUCTURE INDIA PVT LTD • All Rights Reserved
-        </p>
-      </div>
-    </div>
+        <div>
+          <div className="flex items-center justify-between mb-1">
+            <label htmlFor="login-password" className="block text-xs font-semibold text-gray-700">
+              Password
+            </label>
+            <button
+              type="button"
+              onClick={() => {
+                setResetEmail(email.trim());
+                go('forgot');
+              }}
+              className={authLinkCls}
+            >
+              Forgot password?
+            </button>
+          </div>
+          <div className="relative rounded-lg shadow-2xs">
+            <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
+              <Lock className="h-4 w-4" />
+            </div>
+            <input
+              id="login-password"
+              type={showPassword ? 'text' : 'password'}
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className={`${authInputCls} pr-10`}
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((s) => !s)}
+              className="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 cursor-pointer"
+              title={showPassword ? 'Hide password' : 'Show password'}
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+            >
+              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        <label className="flex items-start gap-2 cursor-pointer select-none" title="On a shared or public computer, leave this off">
+          <input
+            type="checkbox"
+            checked={remember}
+            onChange={(e) => setRemember(e.target.checked)}
+            className="mt-0.5 h-4 w-4 rounded border-gray-300 accent-[#3949ab] cursor-pointer"
+          />
+          <span className="text-xs text-gray-700">
+            <span className="font-semibold">Remember me</span>
+            <span className="block text-[11px] text-gray-500">
+              {remember
+                ? 'Stay signed in on this device, even after closing the browser.'
+                : 'You will be signed out when you close the browser.'}
+            </span>
+          </span>
+        </label>
+
+        <button type="submit" disabled={isLoading} className={`${authButtonCls} mt-2`}>
+          {isLoading ? (
+            <span>Signing in...</span>
+          ) : (
+            <>
+              <span>Sign In</span>
+              <ArrowRight className="ml-2 w-4 h-4" />
+            </>
+          )}
+        </button>
+      </form>
+    </AuthShell>
   );
 };

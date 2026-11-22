@@ -1,12 +1,10 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import {
   Users,
-  MessageSquare,
   Plus,
   CheckCircle,
   ToggleLeft,
   ToggleRight,
-  Save,
   SlidersHorizontal,
   RotateCcw,
   Loader2,
@@ -42,6 +40,11 @@ import {
   Tag,
   Eye,
   EyeOff,
+  Receipt,
+  ClipboardList,
+  Target,
+  DownloadCloud,
+  CreditCard,
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type {
@@ -53,13 +56,33 @@ import type {
   CompanyOffice,
   ModuleVisibilityConfig,
   DashboardCardsConfig,
-  MessageTemplate,
+  CrmConfig,
 } from '../../types/crm';
-import { templateService } from '../../services/templateService';
 import { officeService } from '../../services/officeService';
-import { roleService, DEFAULT_ROLE_PERMISSIONS } from '../../services/roleService';
+import { roleService, DEFAULT_ROLE_PERMISSIONS, purchasePermission, purchaseSections, canSeeAnyPurchase, PURCHASE_SECTIONS } from '../../services/roleService';
+import { settingsService } from '../../services/settingsService';
+import { LeadSettingsPanel } from './LeadSettingsPanel';
+import { CustomerSettingsPanel } from './CustomerSettingsPanel';
+import { SalesSettingsPanel } from './SalesSettingsPanel';
+import { ExpenseSettingsPanel } from './ExpenseSettingsPanel';
+import { TemplatesPanel } from './TemplatesPanel';
+import { DataBackupPanel } from './DataBackupPanel';
+import { BillingPanel } from './BillingPanel';
+import { FormBuilderPanel } from './FormBuilderPanel';
+import { PerformanceSettingsPanel } from './PerformanceSettingsPanel';
+import { RemindersPanel } from './RemindersPanel';
+import { DEFAULT_CONFIG } from '../../services/crmConfigService';
+
+import { confirmDialog } from '../common/confirmDialog';
+import { useAuth } from '../../context/AuthContext';
+type SettingsTabId =
+  | 'profile' | 'company' | 'lead_settings' | 'customer_settings' | 'sales_settings' | 'templates'
+  | 'expense_settings' | 'form_builder' | 'pms' | 'users' | 'roles' | 'backup' | 'billing';
 
 interface SettingsViewProps {
+  onCrmConfigChanged?: () => void;
+  crmConfig?: CrmConfig;
+  currentUserEmail?: string;
   users: TeamUser[];
   onAddUser: (user: Partial<TeamUser>) => Promise<void>;
   onUpdateUser?: (id: string, user: Partial<TeamUser>) => Promise<void>;
@@ -205,11 +228,36 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleCard: _onToggleCard,
   onResetDefaults: _onResetDefaults,
   isSaving: _isSaving = false,
+  onCrmConfigChanged,
+  crmConfig = DEFAULT_CONFIG,
+  currentUserEmail = '',
 }) => {
   // Navigation State
-  const [activeTab, setActiveTab] = useState<
-    'profile' | 'company' | 'sales_settings' | 'templates' | 'users' | 'roles'
-  >('company');
+  // another screen (e.g. the sidebar expiry warning) can ask Settings to open on a tab
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() => {
+    try {
+      const t = sessionStorage.getItem('mt-settings-tab');
+      if (t) {
+        sessionStorage.removeItem('mt-settings-tab');
+        return t as SettingsTabId;
+      }
+    } catch {
+      /* ignore */
+    }
+    return 'company';
+  });
+  useEffect(() => {
+    const open = (e: Event) => {
+      try {
+        sessionStorage.removeItem('mt-settings-tab');
+      } catch {
+        /* ignore */
+      }
+      setActiveTab((e as CustomEvent<SettingsTabId>).detail);
+    };
+    window.addEventListener('mt-open-settings-tab', open);
+    return () => window.removeEventListener('mt-open-settings-tab', open);
+  }, []);
 
   const [companySubTab, setCompanySubTab] = useState<'profile' | 'offices' | 'settings' | 'reminders'>('profile');
 
@@ -247,12 +295,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setCurrentEditingRole(role);
     setFormRoleName(role.name);
     setFormRoleAccess(role.access);
-    setFormRolePermissions(JSON.parse(JSON.stringify(role.permissions)));
+    const perms = JSON.parse(JSON.stringify(role.permissions));
+    // roles saved before the Purchase module start with the default for their access level
+    const level = String(role.access || '').toLowerCase();
+    perms.purchases = purchasePermission(perms, level === 'admin' || level === 'manager' ? level : 'staff');
+    setFormRolePermissions(perms);
     setRolesSubView('edit');
   };
 
   const handleDeleteRole = async (roleId: string) => {
-    if (!confirm('Are you sure you want to delete this custom role?')) return;
+    if (!(await confirmDialog('Are you sure you want to delete this custom role?'))) return;
     const next = roles.filter((r) => r.id !== roleId);
     setRoles(next);
     await roleService.saveRoles(next);
@@ -263,6 +315,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     if (!formRoleName.trim()) {
       alert('Please enter a role name.');
       return;
+    }
+    // changing the Access level of a built-in role (Admin / Manager / Staff) affects everyone on it: ask first
+    if (currentEditingRole?.is_system && formRoleAccess !== currentEditingRole.access) {
+      const ok = await confirmDialog(
+        `Change the Access of the built-in role "${currentEditingRole.name}" from ${currentEditingRole.access} to ${formRoleAccess}?`,
+        { title: 'Change Access', confirmText: 'Change', danger: false }
+      );
+      if (!ok) return;
     }
     setIsSavingRole(true);
     try {
@@ -324,16 +384,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   // 1. MY PROFILE STATE (Screenshot 2026-10-25 153809.png)
   // ========================================================
   const [profileFirstName, setProfileFirstName] = useState(() => {
-    return localStorage.getItem('myteams_user_first_name') || 'ADMIN';
+    return localStorage.getItem('myteams_user_first_name') || '';
   });
   const [profileLastName, setProfileLastName] = useState(() => {
-    return localStorage.getItem('myteams_user_last_name') || 'ADMIN';
+    return localStorage.getItem('myteams_user_last_name') || '';
   });
   const [profileMobile, setProfileMobile] = useState(() => {
-    return localStorage.getItem('myteams_user_mobile') || '9999999999';
+    return localStorage.getItem('myteams_user_mobile') || '';
   });
   const [profileEmail] = useState(() => {
-    return localStorage.getItem('myteams_user_email') || 'ivsquarestructure@gmail.com';
+    return localStorage.getItem('myteams_user_email') || currentUserEmail || '';
   });
   const [profilePhoto, setProfilePhoto] = useState<string | null>(() => {
     return localStorage.getItem('myteams_user_photo') || null;
@@ -341,33 +401,90 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [profileSavedSuccess, setProfileSavedSuccess] = useState(false);
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [profileEmailLive, setProfileEmailLive] = useState('');
+  const [profileEmailDraft, setProfileEmailDraft] = useState('');
 
-  const handleSaveMyProfile = (e: React.FormEvent) => {
+  // My Profile = the signed-in user's own team_users row
+  useEffect(() => {
+    if (!currentUserEmail) return;
+    settingsService.fetchMyProfile(currentUserEmail).then((p) => {
+      if (!p) return;
+      setProfileId(p.id);
+      setProfileFirstName(p.first_name || '');
+      setProfileLastName(p.last_name || '');
+      setProfileMobile(p.mobile || '');
+      setProfileEmailLive(p.email || currentUserEmail);
+      setProfileEmailDraft(p.email || currentUserEmail);
+      if (p.photo_url) setProfilePhoto(p.photo_url);
+    });
+  }, [currentUserEmail]);
+
+  const handleSaveMyProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword && newPassword !== confirmPassword) {
       alert('New password and confirmation password do not match.');
       return;
     }
-    localStorage.setItem('myteams_user_first_name', profileFirstName);
-    localStorage.setItem('myteams_user_last_name', profileLastName);
-    localStorage.setItem('myteams_user_mobile', profileMobile);
-    if (profilePhoto) {
-      localStorage.setItem('myteams_user_photo', profilePhoto);
+    if (newPassword && newPassword.length < 6) {
+      alert('Password must be at least 6 characters.');
+      return;
     }
-    setProfileSavedSuccess(true);
-    setNewPassword('');
-    setConfirmPassword('');
-    setTimeout(() => setProfileSavedSuccess(false), 3000);
+    if (!profileId) {
+      alert('Your team profile could not be found.');
+      return;
+    }
+    const currentEmail = (profileEmailLive || currentUserEmail || '').trim().toLowerCase();
+    const nextEmail = profileEmailDraft.trim().toLowerCase();
+    const emailChanged = !!nextEmail && nextEmail !== currentEmail;
+    if (emailChanged && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(nextEmail)) {
+      alert('Please enter a valid email address.');
+      return;
+    }
+    if (
+      emailChanged &&
+      !(await confirmDialog(`Change your login email from ${currentEmail} to ${nextEmail}?\n\nFrom now on you will sign in with the new email.`))
+    ) {
+      return;
+    }
+    try {
+      await settingsService.saveMyProfile(
+        profileId,
+        {
+          first_name: profileFirstName.trim(),
+          last_name: profileLastName.trim(),
+          mobile: profileMobile.trim(),
+          ...(profilePhoto && !profilePhoto.startsWith('data:') ? { photo_url: profilePhoto } : {}),
+        },
+        newPassword || undefined
+      );
+      if (emailChanged) {
+        await settingsService.changeMyEmail(nextEmail);
+        try {
+          localStorage.setItem('myteams_user_email', nextEmail);
+        } catch (_) {
+          /* ignore */
+        }
+        alert(`Email changed. Please use ${nextEmail} to sign in from now on.`);
+        window.location.reload();
+        return;
+      }
+      setProfileSavedSuccess(true);
+      setNewPassword('');
+      setConfirmPassword('');
+      setTimeout(() => setProfileSavedSuccess(false), 3000);
+    } catch (err) {
+      alert(`Could not save profile: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
-  const handleProfilePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleProfilePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      const reader = new FileReader();
-      reader.onload = () => {
-        setProfilePhoto(reader.result as string);
-      };
-      reader.readAsDataURL(file);
+    if (!file) return;
+    try {
+      setProfilePhoto(await settingsService.uploadFile('profiles', file));
+    } catch (err) {
+      alert(`Could not upload photo: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -383,26 +500,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         // ignore
       }
     }
+    // blank until the company's own profile loads (never another company's details)
     return {
-      company_name: 'IV SQUARE STRUCTURE  INDIA PVT LTD',
-      brand_name: 'IV SQUARE STRUCTURE  INDIA PVT LTD',
-      phone: '9723793492',
-      email: 'ivsquarestructure@gmail.com',
-      website: 'https://ivsquarestructure.com/',
-      gstin: '24AAFCI9953E1ZF',
-      billing_address:
-        '1103, R K World Tower , Near Shitalpark , Nr. Ayodhyachowk , 150ft Ring Road, RAJKOT, GUJARAT, India - 360006.',
+      company_name: '',
+      brand_name: '',
+      phone: '',
+      email: '',
+      website: '',
+      gstin: '',
+      billing_address: '',
       timezone: 'Asia/Kolkata (GMT+5:30)',
       currency: 'India Rupee',
       is_dsr_email: true,
       invoice_prefix: 'INV-',
       proforma_prefix: 'PFI-',
       order_prefix: 'ORD-',
-      bank_name: 'State Bank of India',
-      bank_account_no: '38920194819',
-      bank_ifsc: 'SBIN0001234',
-      upi_id: 'ivsquare@sbi',
-      terms: '1. Goods once sold will not be taken back.\n2. Interest @ 18% p.a. after due date.\n3. Subject to Rajkot jurisdiction.',
+      bank_name: '',
+      bank_account_no: '',
+      bank_ifsc: '',
+      upi_id: '',
+      terms: '',
     };
   });
 
@@ -410,19 +527,58 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [isEditingBillingAddress, setIsEditingBillingAddress] = useState(false);
   const [tempBillingAddress, setTempBillingAddress] = useState(company.billing_address || '');
 
-  const handleSaveCompany = (e: React.FormEvent) => {
+  // Company profile is shared by the whole team -> stored in public.company_settings
+  useEffect(() => {
+    settingsService.fetchCompany().then((c) => {
+      if (c) {
+        setCompany((prev) => ({ ...prev, ...c }));
+        setTempBillingAddress(c.billing_address || '');
+      }
+    });
+  }, []);
+
+  const handleSaveCompany = async (e: React.FormEvent) => {
     e.preventDefault();
-    localStorage.setItem('myteams_company_config', JSON.stringify(company));
-    window.dispatchEvent(new Event('company_config_updated'));
-    setCompanySavedSuccess(true);
-    setTimeout(() => setCompanySavedSuccess(false), 3000);
+    try {
+      await settingsService.saveCompany(company);
+      setCompanySavedSuccess(true);
+      setTimeout(() => setCompanySavedSuccess(false), 3000);
+    } catch (err) {
+      alert(`Could not save company settings: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
-  const handleSaveBillingAddress = () => {
+  // Logo / signature: uploaded to storage and saved right away (used on PFI / Invoice PDF, like UpTeams)
+  const [uploadingCompanyImage, setUploadingCompanyImage] = useState<'' | 'logo_url' | 'signature_url'>('');
+  const handleCompanyImage = async (key: 'logo_url' | 'signature_url', file?: File | null) => {
+    if (file === undefined) return;
+    if (file && !file.type.startsWith('image/')) return alert('Please choose an image file (PNG / JPG).');
+    if (file && file.size > 2 * 1024 * 1024) return alert('Image must be 2 MB or smaller.');
+    setUploadingCompanyImage(key);
+    try {
+      const url = file ? await settingsService.uploadFile('company', file) : '';
+      await settingsService.saveCompany({ [key]: url });
+      setCompany((prev) => ({ ...prev, [key]: url }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      alert(
+        key === 'signature_url' && /signature_url/.test(msg)
+          ? 'The signature column is not in the database yet. Run supabase_schema_profile_billing.sql in Supabase → SQL Editor, then try again.'
+          : `Could not save image: ${msg}`
+      );
+    } finally {
+      setUploadingCompanyImage('');
+    }
+  };
+
+  const handleSaveBillingAddress = async () => {
     const updated = { ...company, billing_address: tempBillingAddress.trim() };
     setCompany(updated);
-    localStorage.setItem('myteams_company_config', JSON.stringify(updated));
-    window.dispatchEvent(new Event('company_config_updated'));
+    try {
+      await settingsService.saveCompany({ billing_address: updated.billing_address });
+    } catch (err) {
+      alert(`Could not save address: ${err instanceof Error ? err.message : String(err)}`);
+    }
     setIsEditingBillingAddress(false);
   };
 
@@ -521,7 +677,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleDeleteOffice = async (off: CompanyOffice) => {
-    if (!window.confirm(`Are you sure you want to delete office "${off.name}"?`)) return;
+    if (!(await confirmDialog(`Are you sure you want to delete office "${off.name}"?`))) return;
     const updated = offices.filter((o) => o.id !== off.id);
     setOffices(updated);
     await officeService.saveOffices(updated);
@@ -664,7 +820,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [newLastName, setNewLastName] = useState('');
   const [newMobile, setNewMobile] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [newRole, setNewRole] = useState<'Admin' | 'Manager' | 'Staff'>('Staff');
+  // 'Admin' | 'Manager' | 'Staff', or the name of a custom role from Settings → Roles (e.g. Dispatch)
+  const [newRole, setNewRole] = useState<TeamUser['role']>('Staff');
   const [newReportingHead, setNewReportingHead] = useState('ADMIN ADMIN');
   const [newLocationTracking, setNewLocationTracking] = useState(true);
   const [newIsActive, setNewIsActive] = useState(true);
@@ -673,8 +830,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   );
   const [newUserPassword, setNewUserPassword] = useState('');
   const [showUserPassword, setShowUserPassword] = useState(false);
+  // UpTeams user settings
+  type UserExtra = Pick<TeamUser, 'designation' | 'date_of_birth' | 'office_ids' | 'checkin_radius' | 'punchin_radius' | 'location_interval' | 'location_accuracy' | 'attendance_fields'>;
+  const blankExtra: UserExtra = { designation: '', date_of_birth: null, office_ids: [], checkin_radius: null, punchin_radius: null, location_interval: 0, location_accuracy: 'low', attendance_fields: [] };
+  const [newExtra, setNewExtra] = useState<UserExtra>(blankExtra);
 
   const handleOpenAddUser = () => {
+    setNewExtra(blankExtra);
     setEditingUser(null);
     setUserModalTab('profile');
     setNewFirstName('');
@@ -692,6 +854,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   };
 
   const handleOpenEditUser = (u: TeamUser) => {
+    setNewExtra({
+      designation: u.designation || '',
+      date_of_birth: u.date_of_birth || null,
+      office_ids: u.office_ids || [],
+      checkin_radius: u.checkin_radius ?? null,
+      punchin_radius: u.punchin_radius ?? null,
+      location_interval: u.location_interval ?? 0,
+      location_accuracy: u.location_accuracy || 'low',
+      attendance_fields: u.attendance_fields || [],
+    });
     setEditingUser(u);
     setUserModalTab('profile');
     setNewFirstName(u.first_name);
@@ -708,16 +880,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsUserModalOpen(true);
   };
 
-  const handleRoleChangeInModal = (role: 'Admin' | 'Manager' | 'Staff') => {
+  const handleRoleChangeInModal = (role: TeamUser['role']) => {
     setNewRole(role);
     setNewPermissions(getDefaultPermissions(role));
   };
 
+  // Seat limit set by the platform owner (the database enforces it too)
+  const { user: authUser } = useAuth();
+  const seats = authUser?.seats;
+  const seatsFull = !!seats && seats.used >= seats.max;
+
   const handleDeleteUser = async (u: TeamUser) => {
     if (!onDeleteUser) return;
-    const confirmDelete = window.confirm(
+    const confirmDelete = (await confirmDialog(
       `Are you sure you want to remove team member ${u.first_name} ${u.last_name}?`
-    );
+    ));
     if (confirmDelete) {
       await onDeleteUser(u.id);
     }
@@ -741,6 +918,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             location_tracking: newLocationTracking,
             is_active: newIsActive,
             permissions: newPermissions,
+            ...newExtra,
             ...(newUserPassword.trim() ? { password: newUserPassword.trim() } : {}),
           });
         }
@@ -755,11 +933,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           location_tracking: newLocationTracking,
           is_active: newIsActive,
           permissions: newPermissions,
+          ...newExtra,
           password: newUserPassword.trim(),
         });
       }
       setIsUserModalOpen(false);
       setEditingUser(null);
+    } catch (err) {
+      alert(err instanceof Error ? err.message : 'Could not save team member.');
     } finally {
       setIsSubmittingUser(false);
     }
@@ -819,8 +1000,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return filteredUsers.slice(start, start + itemsPerPage);
   }, [filteredUsers, currentPage, itemsPerPage]);
 
-  const activeUsersCount = useMemo(() => users.filter((u) => u.is_active).length, [users]);
-  const totalLicenseCount = Math.max(10, users.length + 5);
+  // real numbers: the user limit is set per company by the platform owner
+  const activeUsersCount = seats?.used ?? users.filter((u) => u.is_active).length;
+  const totalLicenseCount = seats?.max ?? Math.max(activeUsersCount, 1);
+  const freeSeats = Math.max(0, totalLicenseCount - activeUsersCount);
 
   const hasActiveFilters =
     searchQuery.trim() !== '' ||
@@ -866,132 +1049,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     XLSX.writeFile(workbook, `Users_${dateStr}.xlsx`);
   };
 
-  // ========================================================
-  // 5. MESSAGE TEMPLATES STATE (Preserved)
-  // ========================================================
-  const [templates, setTemplates] = useState<MessageTemplate[]>([]);
-  const [templateFilter, setTemplateFilter] = useState<
-    'All' | 'Leads' | 'Customers' | 'Invoices' | 'Proforma Invoices' | 'General'
-  >('All');
-  const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
-  const [editingTemplate, setEditingTemplate] = useState<MessageTemplate | null>(null);
-  const [tmplName, setTmplName] = useState('');
-  const [tmplModule, setTmplModule] = useState<MessageTemplate['module']>('Leads');
-  const [tmplContent, setTmplContent] = useState('');
-  const [tmplIsDefault, setTmplIsDefault] = useState(false);
-  const tmplTextareaRef = useRef<HTMLTextAreaElement>(null);
-
-  useEffect(() => {
-    templateService.fetchTemplates().then(setTemplates);
-  }, []);
-
-  const handleOpenAddTemplate = () => {
-    setEditingTemplate(null);
-    setTmplName('');
-    setTmplModule('Leads');
-    setTmplContent('Hello {{name}}, following up on our recent discussion regarding your requirements with {{brand_name}}.');
-    setTmplIsDefault(templates.filter((t) => t.module === 'Leads').length === 0);
-    setIsTemplateModalOpen(true);
-  };
-
-  const handleOpenEditTemplate = (tmpl: MessageTemplate) => {
-    setEditingTemplate(tmpl);
-    setTmplName(tmpl.name);
-    setTmplModule(tmpl.module);
-    setTmplContent(tmpl.content);
-    setTmplIsDefault(tmpl.is_default);
-    setIsTemplateModalOpen(true);
-  };
-
-  const handleToggleDefaultTemplate = async (tmplId: string, module: MessageTemplate['module']) => {
-    const updated = templates.map((t) => {
-      if (t.module === module) {
-        return { ...t, is_default: t.id === tmplId };
-      }
-      return t;
-    });
-    setTemplates(updated);
-    await templateService.saveTemplates(updated);
-  };
-
-  const handleDeleteTemplate = async (tmpl: MessageTemplate) => {
-    if (!window.confirm(`Are you sure you want to delete template "${tmpl.name}"?`)) return;
-    const updated = templates.filter((t) => t.id !== tmpl.id);
-    setTemplates(updated);
-    await templateService.saveTemplates(updated);
-  };
-
-  const handleSaveTemplate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!tmplName.trim() || !tmplContent.trim()) return;
-
-    let updated: MessageTemplate[];
-    if (editingTemplate) {
-      updated = templates.map((t) => {
-        if (t.id === editingTemplate.id) {
-          return {
-            ...t,
-            name: tmplName.trim(),
-            module: tmplModule,
-            content: tmplContent.trim(),
-            is_default: tmplIsDefault,
-            updated_at: new Date().toISOString(),
-          };
-        }
-        if (tmplIsDefault && t.module === tmplModule && t.id !== editingTemplate.id) {
-          return { ...t, is_default: false };
-        }
-        return t;
-      });
-    } else {
-      const newTmpl: MessageTemplate = {
-        id: `tmpl-${Date.now()}`,
-        name: tmplName.trim(),
-        module: tmplModule,
-        content: tmplContent.trim(),
-        is_default: tmplIsDefault,
-        updated_at: new Date().toISOString(),
-      };
-      updated = tmplIsDefault
-        ? [...templates.map((t) => (t.module === tmplModule ? { ...t, is_default: false } : t)), newTmpl]
-        : [...templates, newTmpl];
-    }
-
-    setTemplates(updated);
-    await templateService.saveTemplates(updated);
-    setIsTemplateModalOpen(false);
-    setEditingTemplate(null);
-  };
-
-  const insertVariableTag = (tag: string) => {
-    if (tmplTextareaRef.current) {
-      const start = tmplTextareaRef.current.selectionStart;
-      const end = tmplTextareaRef.current.selectionEnd;
-      const current = tmplContent;
-      const next = current.substring(0, start) + tag + current.substring(end);
-      setTmplContent(next);
-      setTimeout(() => {
-        if (tmplTextareaRef.current) {
-          tmplTextareaRef.current.focus();
-          tmplTextareaRef.current.setSelectionRange(start + tag.length, start + tag.length);
-        }
-      }, 0);
-    } else {
-      setTmplContent((prev) => prev + tag);
-    }
-  };
-
-  const filteredTemplates = useMemo(() => {
-    if (templateFilter === 'All') return templates;
-    return templates.filter((t) => t.module === templateFilter);
-  }, [templates, templateFilter]);
 
   return (
     <div className="space-y-4">
       {/* Settings Container Layout matching Screenshot 2026-10-25 153809.png */}
       <div className="flex flex-col md:flex-row gap-4 items-start w-full min-w-0 max-w-full">
         {/* Left Settings Navigation Menu */}
-        <div className="w-full md:w-48 shrink-0 bg-white rounded-xl border border-gray-200 shadow-2xs p-3 space-y-4 md:sticky md:top-20 z-10 self-start max-h-[calc(100vh-6rem)] overflow-y-auto">
+        <div className="w-full md:w-[193px] shrink-0 bg-white rounded-xl border border-gray-200 shadow-2xs p-3 space-y-4 md:sticky md:top-20 z-10 self-start max-h-[calc(100vh-6rem)] overflow-y-auto">
           <div>
             <h3 className="font-bold text-sm text-gray-900 px-3 py-1 mb-1">Settings</h3>
             <div className="space-y-0.5">
@@ -1022,70 +1086,59 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
             </div>
           </div>
 
-          <div>
-            <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-3 mb-1">CRM</div>
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('sales_settings')}
-                className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === 'sales_settings'
-                    ? 'bg-[#1a237e] text-white shadow-xs'
-                    : 'text-gray-600 hover:bg-gray-100'
-                }`}
-              >
-                <ShoppingCart className="w-4 h-4" />
-                <span>Sales Settings</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('templates')}
-                className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === 'templates'
-                    ? 'bg-[#1a237e] text-white shadow-xs'
-                    : 'text-gray-600 hover:bg-gray-100'
-                }`}
-              >
-                <Send className="w-4 h-4" />
-                <span>Templates</span>
-              </button>
+          {(
+            [
+              {
+                group: 'CRM',
+                items: [
+                  { id: 'lead_settings', label: 'Lead Settings', icon: <Users className="w-4 h-4" /> },
+                  { id: 'customer_settings', label: 'Customer Settings', icon: <Building className="w-4 h-4" /> },
+                  { id: 'sales_settings', label: 'Sales Settings', icon: <ShoppingCart className="w-4 h-4" /> },
+                  { id: 'templates', label: 'Templates', icon: <Send className="w-4 h-4" /> },
+                ],
+              },
+              {
+                group: 'HRM',
+                items: [
+                  { id: 'expense_settings', label: 'Expense Settings', icon: <Receipt className="w-4 h-4" /> },
+                  { id: 'form_builder', label: 'Form Builder', icon: <ClipboardList className="w-4 h-4" /> },
+                  { id: 'pms', label: 'Performance Settings', icon: <Target className="w-4 h-4" /> },
+                  { id: 'users', label: 'Users', icon: <Users className="w-4 h-4" /> },
+                  { id: 'roles', label: 'Roles', icon: <ShieldCheck className="w-4 h-4" /> },
+                ],
+              },
+              {
+                group: 'Admin',
+                items: [
+                  { id: 'billing', label: 'Billing', icon: <CreditCard className="w-4 h-4" /> },
+                  { id: 'backup', label: 'Data Backup', icon: <DownloadCloud className="w-4 h-4" /> },
+                ],
+              },
+            ] as { group: string; items: { id: SettingsTabId; label: string; icon: React.ReactNode }[] }[]
+          ).map((g) => (
+            <div key={g.group}>
+              <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-3 mb-1">{g.group}</div>
+              <div className="space-y-0.5">
+                {g.items.map((it) => (
+                  <button
+                    key={it.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(it.id);
+                      if (it.id === 'roles') setRolesSubView('list');
+                    }}
+                    className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+                      activeTab === it.id ? 'bg-[#1a237e] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'
+                    }`}
+                  >
+                    {it.icon}
+                    <span>{it.label}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
-
-          <div>
-            <div className="text-[10px] font-bold text-gray-400 uppercase tracking-wider px-3 mb-1">Organization</div>
-            <div className="space-y-0.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab('users')}
-                className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === 'users'
-                    ? 'bg-[#1a237e] text-white shadow-xs'
-                    : 'text-gray-600 hover:bg-gray-100'
-                }`}
-              >
-                <Users className="w-4 h-4" />
-                <span>Users</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab('roles');
-                  setRolesSubView('list');
-                }}
-                className={`w-full flex items-center space-x-2.5 px-3 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
-                  activeTab === 'roles'
-                    ? 'bg-[#1a237e] text-white shadow-xs'
-                    : 'text-gray-600 hover:bg-gray-100'
-                }`}
-              >
-                <ShieldCheck className="w-4 h-4" />
-                <span>Roles</span>
-              </button>
-            </div>
-          </div>
+          ))}
         </div>
-
         {/* Right Content Panel */}
         <div className="flex-1 w-full min-w-0 max-w-full space-y-4">
           {/* Breadcrumb matching screenshots */}
@@ -1099,12 +1152,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 ? 'My Profile'
                 : activeTab === 'company'
                 ? 'Company Profile'
+                : activeTab === 'lead_settings'
+                ? 'Lead Settings'
+                : activeTab === 'customer_settings'
+                ? 'Customer Settings'
                 : activeTab === 'sales_settings'
                 ? 'Sales Settings'
+                : activeTab === 'expense_settings'
+                ? 'Expense Settings'
+                : activeTab === 'form_builder'
+                ? 'Form Builder'
+                : activeTab === 'pms'
+                ? 'Performance Settings'
                 : activeTab === 'templates'
                 ? 'Templates'
                 : activeTab === 'users'
                 ? 'Users & Team Hierarchy'
+                : activeTab === 'backup'
+                ? 'Data Backup'
+                : activeTab === 'billing'
+                ? 'Billing'
                 : rolesSubView === 'list'
                 ? 'Roles'
                 : rolesSubView === 'create'
@@ -1173,17 +1240,21 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <label className="block font-semibold text-gray-700 mb-1">
                       Email (Username) <span className="text-rose-500">*</span>
                     </label>
-                    <div className="flex rounded-lg border border-gray-200 overflow-hidden bg-gray-100">
-                      <span className="bg-gray-100 px-3 flex items-center justify-center border-r border-gray-200 text-gray-400">
+                    <div className="flex rounded-lg border border-gray-300 overflow-hidden focus-within:border-[#1a237e]">
+                      <span className="bg-gray-50 px-3 flex items-center justify-center border-r border-gray-300 text-gray-400">
                         <Mail className="w-4 h-4" />
                       </span>
                       <input
                         type="email"
-                        disabled
-                        value={profileEmail}
-                        className="w-full p-2.5 bg-gray-100 text-gray-500 cursor-not-allowed focus:outline-none"
+                        required
+                        value={profileEmailDraft || (profileId ? '' : currentUserEmail || profileEmail)}
+                        onChange={(e) => setProfileEmailDraft(e.target.value)}
+                        className="w-full p-2.5 focus:outline-none"
                       />
                     </div>
+                    {profileEmailDraft.trim().toLowerCase() !== (profileEmailLive || currentUserEmail || '').toLowerCase() && profileEmailDraft.trim() && (
+                      <p className="text-[11px] text-amber-700 mt-1">You will sign in with this new email after saving.</p>
+                    )}
                   </div>
                 </div>
 
@@ -1351,12 +1422,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           </div>
                         </div>
 
-                        {/* Logo Upload Box */}
-                        <div>
-                          <label className="block font-semibold text-gray-700 mb-1">Logo</label>
-                          <div className="border border-gray-200 hover:border-gray-300 rounded-xl h-32 flex flex-col items-center justify-center cursor-pointer transition-colors bg-white">
-                            <span className="text-xs text-gray-500 font-medium">Drop files here to upload</span>
-                          </div>
+                        {/* Logo + Signature / Stamp (printed on PFI & Invoice) */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {(
+                            [
+                              { key: 'logo_url', label: 'Logo' },
+                              { key: 'signature_url', label: 'Signature / Stamp' },
+                            ] as const
+                          ).map(({ key, label }) => {
+                            const url = company[key];
+                            const busy = uploadingCompanyImage === key;
+                            return (
+                              <div key={key}>
+                                <label className="block font-semibold text-gray-700 mb-1">{label}</label>
+                                <label
+                                  onDragOver={(e) => e.preventDefault()}
+                                  onDrop={(e) => {
+                                    e.preventDefault();
+                                    handleCompanyImage(key, e.dataTransfer.files?.[0] ?? undefined);
+                                  }}
+                                  className="relative border-2 border-dashed border-gray-200 hover:border-[#1a237e]/50 rounded-xl h-32 flex flex-col items-center justify-center cursor-pointer transition-colors bg-gray-50/50 hover:bg-gray-50"
+                                >
+                                  <input
+                                    type="file"
+                                    accept="image/png,image/jpeg,image/webp"
+                                    className="hidden"
+                                    disabled={busy}
+                                    onChange={(e) => {
+                                      handleCompanyImage(key, e.target.files?.[0] ?? undefined);
+                                      e.target.value = '';
+                                    }}
+                                  />
+                                  {busy ? (
+                                    <span className="text-xs text-gray-500 font-medium">Uploading…</span>
+                                  ) : url ? (
+                                    <>
+                                      <img src={url} alt={label} className="max-h-24 max-w-[85%] object-contain" />
+                                      <span className="text-[10px] text-gray-500 mt-1 underline">Click to change</span>
+                                    </>
+                                  ) : (
+                                    <div className="text-center space-y-1">
+                                      <UploadCloud className="w-6 h-6 text-gray-400 mx-auto" />
+                                      <span className="text-xs text-gray-500 font-medium block">Drop files here to upload</span>
+                                    </div>
+                                  )}
+                                </label>
+                                {url && !busy && (
+                                  <button
+                                    type="button"
+                                    onClick={async () => (await confirmDialog(`Remove the ${label.toLowerCase()}?`)) && handleCompanyImage(key, null)}
+                                    className="mt-1 text-[11px] text-rose-600 hover:underline cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
 
@@ -1742,44 +1864,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
 
               {/* SUB-TAB D: REMINDERS */}
-              {companySubTab === 'reminders' && (
-                <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-2xs space-y-4 text-xs">
-                  <h3 className="font-bold text-sm text-gray-900 border-b border-gray-100 pb-2">
-                    Automated Notifications & Reminders
-                  </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">
-                        Daily Follow-Up Digest Time
-                      </label>
-                      <input
-                        type="text"
-                        defaultValue="10:00 AM"
-                        className="w-full border border-gray-300 rounded-lg p-2.5"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-gray-700 mb-1">
-                        Invoice Due Date Advance Notice (Days)
-                      </label>
-                      <input
-                        type="number"
-                        defaultValue={3}
-                        className="w-full border border-gray-300 rounded-lg p-2.5"
-                      />
-                    </div>
-                  </div>
-                  <div className="pt-2 flex items-center space-x-2">
-                    <button
-                      type="button"
-                      onClick={() => alert('Reminder configurations saved.')}
-                      className="px-5 py-2 bg-[#1a237e] hover:bg-[#283593] text-white rounded-md font-semibold shadow-xs cursor-pointer"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
-              )}
+              {companySubTab === 'reminders' && <RemindersPanel />}
             </div>
           )}
 
@@ -1801,6 +1886,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                     <p className="text-gray-600 text-[11px] mt-0.5">
                       Real-time GPS tracking, attendance geo-fencing, and granular role permissions enabled.
+                      {authUser?.valid_until &&
+                        ` Valid till ${new Date(authUser.valid_until + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })}.`}
                     </p>
                   </div>
                 </div>
@@ -1817,8 +1904,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       />
                     </div>
                   </div>
-                  <span className="px-2.5 py-1 bg-emerald-100 text-emerald-800 text-[11px] font-bold rounded-lg border border-emerald-200">
-                    {totalLicenseCount - activeUsersCount} Free Seats
+                  <span
+                    className={`px-2.5 py-1 text-[11px] font-bold rounded-lg border ${
+                      freeSeats > 0 ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
+                    }`}
+                    title={freeSeats > 0 ? undefined : 'Deactivate a user to free a seat, or contact us to increase your limit.'}
+                  >
+                    {freeSeats > 0 ? `${freeSeats} Free Seat${freeSeats === 1 ? '' : 's'}` : 'Limit reached'}
                   </span>
                 </div>
               </div>
@@ -1827,6 +1919,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               <div className="bg-white rounded-xl border border-gray-200 shadow-2xs p-3.5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2.5">
                   <div className="flex flex-wrap items-center gap-2 flex-1 min-w-[280px]">
+                    <button
+                      onClick={handleDownloadAllUsers}
+                      title="Download all users in Excel format"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#3949ab] hover:bg-[#303f9f] text-white text-xs font-semibold rounded-lg shadow-xs transition-colors cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      <span>Download All</span>
+                    </button>
                     <div className="relative flex-1 min-w-[200px] max-w-sm">
                       <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
                       <input
@@ -1938,7 +2038,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                     <button
                       onClick={handleOpenAddUser}
-                      className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-[#3949ab] hover:bg-[#303f9f] text-white rounded-lg text-xs font-semibold shadow-xs cursor-pointer transition-colors"
+                      disabled={seatsFull}
+                      title={seatsFull ? 'User limit reached. Deactivate a user or contact us to increase your limit.' : undefined}
+                      className="inline-flex items-center space-x-1.5 px-3.5 py-1.5 bg-[#3949ab] hover:bg-[#303f9f] text-white rounded-lg text-xs font-semibold shadow-xs cursor-pointer transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Plus className="w-4 h-4" />
                       <span>Add User</span>
@@ -2121,17 +2223,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </table>
                 </div>
 
-                {/* Bottom Bar: Download All & Pagination */}
-                <div className="w-full px-4 py-3 border-t border-gray-200 flex flex-wrap items-center justify-between gap-3 text-xs text-gray-500 bg-white">
-                  <div>
-                    <button
-                      onClick={handleDownloadAllUsers}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 bg-[#3949ab] hover:bg-[#303f9f] text-white text-xs font-semibold rounded shadow-xs transition-colors cursor-pointer"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Download All</span>
-                    </button>
-                  </div>
+                {/* Bottom Bar: Pagination */}
+                <div className="w-full px-4 py-3 border-t border-gray-200 flex flex-wrap items-center justify-end gap-3 text-xs text-gray-500 bg-white">
                   <div className="flex flex-wrap items-center gap-3">
                     <span className="text-gray-500 text-xs">
                       Showing {filteredUsers.length === 0 ? 0 : (currentPage - 1) * itemsPerPage + 1} -{' '}
@@ -2189,252 +2282,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           )}
 
           {/* SCREEN 4: SALES & DOCUMENT SETTINGS */}
-          {activeTab === 'sales_settings' && (
-            <div className="space-y-3">
-              <h2 className="text-base font-bold text-gray-900">Sales Settings</h2>
-              <form onSubmit={handleSaveCompany} className="bg-white p-6 rounded-xl border border-gray-200 shadow-2xs space-y-4 text-xs">
-                <h3 className="font-bold text-sm text-gray-900 border-b border-gray-100 pb-2">
-                  Invoicing Rules, Prefixes & Banking Configuration
-                </h3>
+          {activeTab === 'lead_settings' && <LeadSettingsPanel onConfigChanged={onCrmConfigChanged} />}
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">Tax Invoice Prefix</label>
-                    <input
-                      type="text"
-                      value={company.invoice_prefix}
-                      onChange={(e) => setCompany({ ...company, invoice_prefix: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2 font-mono uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">Proforma Invoice Prefix</label>
-                    <input
-                      type="text"
-                      value={company.proforma_prefix}
-                      onChange={(e) => setCompany({ ...company, proforma_prefix: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2 font-mono uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">Order Prefix</label>
-                    <input
-                      type="text"
-                      value={company.order_prefix}
-                      onChange={(e) => setCompany({ ...company, order_prefix: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2 font-mono uppercase"
-                    />
-                  </div>
-                </div>
+          {activeTab === 'customer_settings' && <CustomerSettingsPanel onConfigChanged={onCrmConfigChanged} />}
+          {activeTab === 'sales_settings' && <SalesSettingsPanel />}
+          {activeTab === 'expense_settings' && <ExpenseSettingsPanel />}
+          {activeTab === 'form_builder' && <FormBuilderPanel />}
+          {activeTab === 'pms' && <PerformanceSettingsPanel config={crmConfig} />}
+          {activeTab === 'templates' && <TemplatesPanel />}
+          {activeTab === 'backup' && <DataBackupPanel />}
+          {activeTab === 'billing' && <BillingPanel />}
 
-                <h4 className="font-bold text-gray-800 pt-2 text-xs uppercase tracking-wider">
-                  Bank Account Details (Printed on Invoices & Proforma)
-                </h4>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">Bank Name</label>
-                    <input
-                      type="text"
-                      value={company.bank_name}
-                      onChange={(e) => setCompany({ ...company, bank_name: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">Account Number</label>
-                    <input
-                      type="text"
-                      value={company.bank_account_no}
-                      onChange={(e) => setCompany({ ...company, bank_account_no: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2 font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">IFSC Code</label>
-                    <input
-                      type="text"
-                      value={company.bank_ifsc}
-                      onChange={(e) => setCompany({ ...company, bank_ifsc: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2 font-mono uppercase"
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold text-gray-700 mb-1">UPI ID (QR Payment)</label>
-                    <input
-                      type="text"
-                      value={company.upi_id}
-                      onChange={(e) => setCompany({ ...company, upi_id: e.target.value })}
-                      className="w-full border border-gray-300 rounded-lg p-2 font-mono"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold text-gray-700 mb-1">Default Terms & Conditions</label>
-                  <textarea
-                    rows={3}
-                    value={company.terms}
-                    onChange={(e) => setCompany({ ...company, terms: e.target.value })}
-                    className="w-full border border-gray-300 rounded-lg p-2"
-                  />
-                </div>
-
-                <div className="pt-3 border-t border-gray-100 flex justify-end">
-                  <button
-                    type="submit"
-                    className="inline-flex items-center space-x-1.5 px-5 py-2 bg-[#1a237e] hover:bg-[#283593] text-white rounded-lg font-semibold shadow-xs cursor-pointer"
-                  >
-                    <Save className="w-4 h-4" />
-                    <span>Save Invoicing Settings</span>
-                  </button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* SCREEN 5: MESSAGE TEMPLATES */}
-          {activeTab === 'templates' && (
-            <div className="space-y-4">
-              <h2 className="text-base font-bold text-gray-900">Message Templates</h2>
-              <div className="bg-white p-6 rounded-xl border border-gray-200 shadow-2xs space-y-5 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
-                  <div>
-                    <h3 className="font-bold text-sm text-gray-900 flex items-center gap-2">
-                      <MessageSquare className="w-4 h-4 text-[#1a237e]" />
-                      <span>WhatsApp & Notification Templates</span>
-                    </h3>
-                    <p className="text-gray-500 text-[11px] mt-0.5">
-                      Configure message templates and set the default template automatically used when contacting leads on WhatsApp.
-                    </p>
-                  </div>
-                  <button
-                    onClick={handleOpenAddTemplate}
-                    className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-[#1a237e] hover:bg-[#283593] text-white rounded-lg text-xs font-semibold shadow-xs cursor-pointer transition-colors"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Add Template</span>
-                  </button>
-                </div>
-
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
-                  {(['All', 'Leads', 'Customers', 'Invoices', 'Proforma Invoices', 'General'] as const).map((mod) => {
-                    const isActive = templateFilter === mod;
-                    const count = mod === 'All' ? templates.length : templates.filter((t) => t.module === mod).length;
-                    return (
-                      <button
-                        key={mod}
-                        onClick={() => setTemplateFilter(mod)}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5 ${
-                          isActive
-                            ? 'bg-[#1a237e] text-white shadow-xs'
-                            : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
-                        }`}
-                      >
-                        <span>{mod}</span>
-                        <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${isActive ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'}`}>
-                          {count}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {filteredTemplates.map((tmpl) => {
-                    const samplePreview = templateService.formatMessage(tmpl.content, {
-                      name: 'Rajesh Patel',
-                      companyName: 'Shreeji Enterprise',
-                      brand_name: company.brand_name || 'IV SQUARE STRUCTURE INDIA PVT LTD',
-                      phone: '9876543210',
-                      stage: 'Contacted',
-                      id: 'INV-2026-081',
-                      total: '₹45,000',
-                    });
-
-                    return (
-                      <div
-                        key={tmpl.id}
-                        className={`p-4 rounded-xl border transition-all flex flex-col justify-between space-y-3 ${
-                          tmpl.is_default
-                            ? 'border-emerald-300 bg-emerald-50/20 shadow-2xs'
-                            : 'border-gray-200 bg-white hover:border-gray-300'
-                        }`}
-                      >
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <div className="space-y-1">
-                              <div className="flex items-center space-x-2">
-                                <span className="font-bold text-gray-900 text-sm">{tmpl.name}</span>
-                                <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
-                                  {tmpl.module}
-                                </span>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center space-x-1 shrink-0">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditTemplate(tmpl)}
-                                className="p-1.5 text-gray-500 hover:text-[#1a237e] hover:bg-[#1a237e]/10 rounded-lg transition-colors cursor-pointer"
-                                title="Edit Template"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteTemplate(tmpl)}
-                                className="p-1.5 text-gray-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
-                                title="Delete Template"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="mt-2 flex items-center justify-between">
-                            {tmpl.is_default ? (
-                              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                <Star className="w-3 h-3 fill-emerald-600 text-emerald-600" />
-                                <span>Default WhatsApp Message</span>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => handleToggleDefaultTemplate(tmpl.id, tmpl.module)}
-                                className="inline-flex items-center gap-1 text-[11px] font-semibold text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 px-2 py-0.5 rounded-md border border-gray-200 transition-colors cursor-pointer"
-                              >
-                                <Star className="w-3 h-3 text-gray-400" />
-                                <span>Set as Default</span>
-                              </button>
-                            )}
-                            <span className="text-[10px] text-gray-400">
-                              {tmpl.module === 'Leads' ? 'Used in Lead Detail WhatsApp' : ''}
-                            </span>
-                          </div>
-                        </div>
-
-                        <div className="p-3 bg-gray-50 rounded-lg border border-gray-100 font-mono text-[11px] text-gray-700 whitespace-pre-wrap leading-relaxed">
-                          {tmpl.content}
-                        </div>
-
-                        <div className="pt-2 border-t border-gray-100 space-y-1">
-                          <span className="text-[10px] font-bold text-gray-400 uppercase tracking-wider block">
-                            Live Lead Preview (Rajesh Patel):
-                          </span>
-                          <div className="p-2.5 bg-emerald-50/70 rounded-lg border border-emerald-100 text-[11px] text-emerald-900 font-sans leading-relaxed">
-                            💬 &ldquo;{samplePreview}&rdquo;
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
-
-          
           {/* ======================================================== */}
           {/* SCREEN 7: ROLES & PERMISSIONS                            */}
           {/* (Screenshots 161941, 161958, 162039, 162052)            */}
@@ -2500,6 +2358,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             <th className="py-3 px-2 text-center min-w-[80px]">Orders</th>
                             <th className="py-3 px-2 text-center min-w-[90px]">Inventory</th>
                             <th className="py-3 px-2 text-center min-w-[90px]">Payments</th>
+                            <th className="py-3 px-2 text-center min-w-[90px]">Purchase</th>
                             <th className="py-3 px-2 text-center min-w-[90px]">Attendance</th>
                             <th className="py-3 px-2 text-center min-w-[80px]">Leaves</th>
                             <th className="py-3 px-2 text-center min-w-[90px]">Expenses</th>
@@ -2605,6 +2464,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 </td>
                                 <td className="py-3 px-2 text-center">
                                   {p.payments ? (
+                                    <Check className="w-4 h-4 text-[#1a237e] stroke-[2.5] mx-auto" />
+                                  ) : (
+                                    <X className="w-4 h-4 text-gray-300 stroke-[2] mx-auto" />
+                                  )}
+                                </td>
+                                <td className="py-3 px-2 text-center">
+                                  {canSeeAnyPurchase(purchasePermission(p, (['admin', 'manager', 'staff'].includes(String(role.access).toLowerCase()) ? String(role.access).toLowerCase() : 'staff') as 'admin' | 'manager' | 'staff')) ? (
                                     <Check className="w-4 h-4 text-[#1a237e] stroke-[2.5] mx-auto" />
                                   ) : (
                                     <X className="w-4 h-4 text-gray-300 stroke-[2] mx-auto" />
@@ -2787,24 +2653,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
                             <Tag className="w-4 h-4" />
                           </div>
-                          {rolesSubView === 'create' ? (
-                            <select
-                              value={formRoleAccess}
-                              onChange={(e) => setFormRoleAccess(e.target.value)}
-                              className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#1a237e]"
-                            >
-                              <option value="Admin">Admin</option>
-                              <option value="Manager">Manager</option>
-                              <option value="Staff">Staff</option>
-                            </select>
-                          ) : (
-                            <input
-                              type="text"
-                              value={formRoleAccess}
-                              readOnly
-                              className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold text-gray-600 cursor-not-allowed"
-                            />
-                          )}
+                          {/* the Access level can be changed on every role, new or existing */}
+                          <select
+                            value={formRoleAccess}
+                            onChange={(e) => setFormRoleAccess(e.target.value)}
+                            className="w-full pl-9 pr-3 py-2 bg-gray-50 border border-gray-200 rounded-lg text-xs font-semibold text-gray-800 focus:outline-none focus:ring-1 focus:ring-[#1a237e]"
+                          >
+                            <option value="Admin">Admin</option>
+                            <option value="Manager">Manager</option>
+                            <option value="Staff">Staff</option>
+                          </select>
                         </div>
                       </div>
                     </div>
@@ -3206,6 +3064,84 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </label>
                       </div>
                     </div>
+
+                    {/* Dispatch department */}
+                    <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex items-center shadow-xs">
+                      <label className="flex items-center space-x-3 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={!!formRolePermissions.dispatch}
+                          onChange={(e) => setFormRolePermissions({ ...formRolePermissions, dispatch: e.target.checked })}
+                          className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
+                        />
+                        <span>
+                          <span className="block text-xs font-semibold text-gray-800">Dispatch</span>
+                          <span className="block text-[11px] text-gray-500">
+                            Sees every invoice sent to dispatch on the Dashboard and adds the courier / transport and tracking details
+                          </span>
+                        </span>
+                      </label>
+                    </div>
+
+                    {/* Purchase: View / Add / Edit / Delete for each part */}
+                    {(() => {
+                      const cur = purchaseSections(formRolePermissions.purchases);
+                      // module-level flags = "any part allows it" (the database and older app versions read these)
+                      const apply = (all: typeof cur) => {
+                        const any = (a: 'view' | 'add' | 'edit' | 'delete') => Object.values(all).some((x) => x[a]);
+                        setFormRolePermissions({
+                          ...formRolePermissions,
+                          purchases: { ...formRolePermissions.purchases, enabled: any('view'), add: any('add'), edit: any('edit'), delete: any('delete'), sections: all },
+                        });
+                      };
+                      const anyView = Object.values(cur).some((x) => x.view);
+                      return (
+                        <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 space-y-3 shadow-xs">
+                          <label className="flex items-center space-x-3 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              checked={anyView}
+                              onChange={(e) => {
+                                const on = e.target.checked;
+                                apply(Object.fromEntries(PURCHASE_SECTIONS.map((s) => [s.id, { ...cur[s.id], view: on, ...(on ? {} : { add: false, edit: false, delete: false }) }])) as typeof cur);
+                              }}
+                              className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
+                            />
+                            <span>
+                              <span className="block text-xs font-semibold text-gray-800">Purchase</span>
+                              <span className="block text-[11px] text-gray-500">Tick to switch every part on or off; or set each part below</span>
+                            </span>
+                          </label>
+                          {PURCHASE_SECTIONS.map((sec) => {
+                            const c = cur[sec.id];
+                            // Inventory has no Edit / Delete here (products are edited in Settings → Sales)
+                            const keys = (sec.id === 'inventory' ? ['view', 'add'] : ['view', 'add', 'edit', 'delete']) as ('view' | 'add' | 'edit' | 'delete')[];
+                            return (
+                              <div key={sec.id} className="pl-7 flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t border-gray-50">
+                                <span className="text-xs font-semibold text-gray-700">{sec.label}</span>
+                                <div className="flex items-center space-x-8">
+                                  {keys.map((k) => (
+                                    <PermSwitch
+                                      key={k}
+                                      label={k === 'view' ? 'View' : k === 'add' ? 'Add' : k === 'edit' ? 'Edit' : 'Delete'}
+                                      checked={c[k]}
+                                      onChange={(v) => {
+                                        // View off clears the other rights; any other right on also turns View on
+                                        const next =
+                                          k === 'view'
+                                            ? { ...c, view: v, ...(v ? {} : { add: false, edit: false, delete: false }) }
+                                            : { ...c, [k]: v, view: v ? true : c.view };
+                                        apply({ ...cur, [sec.id]: next });
+                                      }}
+                                    />
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
 
                     {/* 7. Attendance */}
                     <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex items-center shadow-xs">
@@ -3786,141 +3722,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       )}
 
       {/* ======================================================== */}
-      {/* MODAL 4: ADD / EDIT MESSAGE TEMPLATE MODAL               */}
-      {/* ======================================================== */}
-      {isTemplateModalOpen && (
-        <div className="fixed inset-0 z-50 overflow-y-auto bg-black/50 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg border border-gray-100 overflow-hidden text-xs animate-in fade-in zoom-in-95">
-            <div className="p-4 border-b border-gray-100 flex items-center justify-between bg-gray-50/70">
-              <div>
-                <h3 className="text-base font-bold text-gray-900">
-                  {editingTemplate ? 'Edit Message Template' : 'Create New Message Template'}
-                </h3>
-                <p className="text-gray-500 text-[11px] mt-0.5">
-                  Configure text and dynamic tags for automatic WhatsApp messaging
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsTemplateModalOpen(false);
-                  setEditingTemplate(null);
-                }}
-                className="p-1.5 rounded-lg text-gray-400 hover:text-gray-600 hover:bg-gray-100 transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveTemplate} className="p-5 space-y-4">
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Template Name *</label>
-                <input
-                  type="text"
-                  required
-                  value={tmplName}
-                  onChange={(e) => setTmplName(e.target.value)}
-                  placeholder="e.g. Lead Follow-Up Greeting"
-                  className="w-full border border-gray-300 rounded-lg p-2 focus:ring-[#1a237e] focus:border-[#1a237e]"
-                />
-              </div>
-
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Target Module *</label>
-                <select
-                  value={tmplModule}
-                  onChange={(e) => setTmplModule(e.target.value as MessageTemplate['module'])}
-                  className="w-full border border-gray-300 rounded-lg p-2 bg-white font-medium"
-                >
-                  <option value="Leads">Leads Management</option>
-                  <option value="Customers">Customers Directory</option>
-                  <option value="Invoices">Tax Invoices</option>
-                  <option value="Proforma Invoices">Proforma Invoices</option>
-                  <option value="General">General Inquiries</option>
-                </select>
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className="font-semibold text-gray-700">Dynamic Variable Tags</label>
-                  <span className="text-[10px] text-gray-400">Click a tag to insert</span>
-                </div>
-                <div className="flex flex-wrap gap-1.5 p-2 bg-gray-50 rounded-lg border border-gray-200">
-                  {[
-                    { tag: '{{name}}', label: 'Lead Name' },
-                    { tag: '{{companyName}}', label: 'Company' },
-                    { tag: '{{brand_name}}', label: 'Your Brand' },
-                    { tag: '{{phone}}', label: 'Phone' },
-                    { tag: '{{stage}}', label: 'Lead Stage' },
-                    { tag: '{{total}}', label: 'Total Amount' },
-                    { tag: '{{id}}', label: 'Doc ID' },
-                  ].map((v) => (
-                    <button
-                      key={v.tag}
-                      type="button"
-                      onClick={() => insertVariableTag(v.tag)}
-                      className="px-2 py-1 bg-white hover:bg-[#1a237e] hover:text-white text-gray-700 font-mono text-[10px] font-bold rounded border border-gray-200 transition-colors shadow-2xs cursor-pointer"
-                    >
-                      + {v.tag}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="block font-semibold text-gray-700 mb-1">Message Content *</label>
-                <textarea
-                  ref={tmplTextareaRef}
-                  required
-                  rows={4}
-                  value={tmplContent}
-                  onChange={(e) => setTmplContent(e.target.value)}
-                  placeholder="Type your message with dynamic tags like {{name}}..."
-                  className="w-full border border-gray-300 rounded-lg p-2.5 font-sans focus:ring-[#1a237e] focus:border-[#1a237e]"
-                />
-              </div>
-
-              <label className="flex items-center space-x-2.5 cursor-pointer p-2.5 rounded-lg border border-gray-200 hover:bg-gray-50">
-                <input
-                  type="checkbox"
-                  checked={tmplIsDefault}
-                  onChange={(e) => setTmplIsDefault(e.target.checked)}
-                  className="rounded text-[#1a237e] focus:ring-[#1a237e]"
-                />
-                <div>
-                  <span className="font-bold text-gray-800 block">
-                    Set as Default WhatsApp Template for {tmplModule}
-                  </span>
-                  <span className="text-[11px] text-gray-500">
-                    When contacting from {tmplModule === 'Leads' ? 'lead detail' : 'this module'}, this template will be pre-filled automatically.
-                  </span>
-                </div>
-              </label>
-
-              <div className="pt-3 border-t border-gray-100 flex items-center justify-end space-x-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsTemplateModalOpen(false);
-                    setEditingTemplate(null);
-                  }}
-                  className="px-4 py-2 border border-gray-300 rounded-lg font-semibold text-gray-700 hover:bg-gray-100 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 bg-[#1a237e] hover:bg-[#283593] text-white rounded-lg font-semibold shadow-xs cursor-pointer transition-colors"
-                >
-                  {editingTemplate ? 'Update Template' : 'Save Template'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ======================================================== */}
       {/* MODAL 5: ADD / EDIT USER MODAL                           */}
       {/* ======================================================== */}
       {isUserModalOpen && (
@@ -4030,7 +3831,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
                     <div>
                       <label className="block font-semibold text-gray-700 mb-1">
-                        {editingUser ? 'Password / Change Password' : 'Password *'}
+                        {editingUser ? 'New Password (optional)' : 'Password *'}
                       </label>
                       <div className="relative">
                         <input
@@ -4040,7 +3841,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           onChange={(e) => setNewUserPassword(e.target.value)}
                           placeholder={
                             editingUser
-                              ? 'Enter new password to change (leave blank to keep current)'
+                              ? 'Leave blank to keep the current password'
                               : 'Set login password for mobile app (min 6 characters)'
                           }
                           minLength={6}
@@ -4057,7 +3858,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </div>
                       <p className="text-[10px] text-gray-500 mt-1">
                         {editingUser
-                          ? 'Enter a new password here if you want to change the member’s login password for the MyTeams mobile app.'
+                          ? 'The current password is stored encrypted, so nobody (not even an Admin) can see it. If the member forgot it, type a new one here and share it with them; it works for web and mobile login.'
                           : 'Set the password this team member will use to log in to the MyTeams mobile app.'}
                       </p>
                     </div>
@@ -4068,13 +3869,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         <select
                           value={newRole}
                           onChange={(e) =>
-                            handleRoleChangeInModal(e.target.value as 'Admin' | 'Manager' | 'Staff')
+                            handleRoleChangeInModal(e.target.value as TeamUser['role'])
                           }
                           className="w-full border border-gray-300 rounded-lg p-2 bg-white font-medium"
                         >
                           <option value="Staff">Field Staff (Executive)</option>
                           <option value="Manager">Manager (Team Leader)</option>
                           <option value="Admin">Administrator (Full Access)</option>
+                          {/* roles created in Settings → Roles (e.g. Dispatch) */}
+                          {roles
+                            .filter((r) => !['admin', 'manager', 'staff'].includes(r.name.trim().toLowerCase()))
+                            .map((r) => (
+                              <option key={r.id} value={r.name}>
+                                {r.name} ({r.access})
+                              </option>
+                            ))}
+                          {/* a member already on a role that no longer exists keeps showing it */}
+                          {!['Admin', 'Manager', 'Staff'].includes(newRole) && !roles.some((r) => r.name === newRole) && (
+                            <option value={newRole}>{newRole}</option>
+                          )}
                         </select>
                       </div>
                       <div>
@@ -4090,6 +3903,87 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             </option>
                           ))}
                         </select>
+                      </div>
+                    </div>
+
+                    {/* UpTeams user settings */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-3 border-t border-gray-100">
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Designation</label>
+                        <input value={newExtra.designation || ''} onChange={(e) => setNewExtra({ ...newExtra, designation: e.target.value })} className="w-full border border-gray-300 rounded-lg p-2" />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Date of Birth</label>
+                        <input type="date" value={newExtra.date_of_birth || ''} onChange={(e) => setNewExtra({ ...newExtra, date_of_birth: e.target.value || null })} className="w-full border border-gray-300 rounded-lg p-2" />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Office</label>
+                        <select
+                          multiple
+                          value={newExtra.office_ids || []}
+                          onChange={(e) => setNewExtra({ ...newExtra, office_ids: Array.from(e.target.selectedOptions).map((o) => o.value) })}
+                          className="w-full border border-gray-300 rounded-lg p-2 bg-white h-[64px]"
+                        >
+                          {offices.map((o) => (
+                            <option key={o.id} value={o.id}>{o.name}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Visit Check-In Radius (in meters)</label>
+                        <select value={newExtra.checkin_radius ?? ''} onChange={(e) => setNewExtra({ ...newExtra, checkin_radius: e.target.value ? Number(e.target.value) : null })} className="w-full border border-gray-300 rounded-lg p-2 bg-white">
+                          <option value="">Please Select</option>
+                          {[50, 100, 250, 500, 1000, 2500, 5000, 7500, 10000].map((m) => (
+                            <option key={m} value={m}>{m >= 1000 ? `${m} (${m / 1000} Km)` : m}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Attendance Radius (in meters)</label>
+                        <select value={newExtra.punchin_radius ?? ''} onChange={(e) => setNewExtra({ ...newExtra, punchin_radius: e.target.value ? Number(e.target.value) : null })} className="w-full border border-gray-300 rounded-lg p-2 bg-white">
+                          <option value="">Please Select</option>
+                          {[50, 100, 250, 500].map((m) => <option key={m} value={m}>{m}</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Location Interval (60d History)</label>
+                        <select value={newExtra.location_interval ?? 0} onChange={(e) => setNewExtra({ ...newExtra, location_interval: Number(e.target.value) })} className="w-full border border-gray-300 rounded-lg p-2 bg-white">
+                          <option value={0}>Default (On Move)</option>
+                          {[1, 2, 3, 4, 5].map((m) => <option key={m} value={m}>{m} Minutes</option>)}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Location Accuracy</label>
+                        <select value={newExtra.location_accuracy || 'low'} onChange={(e) => setNewExtra({ ...newExtra, location_accuracy: e.target.value as 'low' | 'high' | 'highest' })} className="w-full border border-gray-300 rounded-lg p-2 bg-white">
+                          <option value="low">Low (Battery Saver)</option>
+                          <option value="high">High (Balanced)</option>
+                          <option value="highest">Highest (Battery Drain)</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-gray-700 mb-1">Attendance Fields</label>
+                        <div className="flex gap-4 pt-1.5">
+                          {[
+                            { v: 'selfie', l: 'Selfie' },
+                            { v: 'odometer', l: 'Odometer' },
+                          ].map((o) => (
+                            <label key={o.v} className="flex items-center gap-1.5">
+                              <input
+                                type="checkbox"
+                                checked={(newExtra.attendance_fields || []).includes(o.v)}
+                                onChange={(e) =>
+                                  setNewExtra({
+                                    ...newExtra,
+                                    attendance_fields: e.target.checked
+                                      ? [...(newExtra.attendance_fields || []), o.v]
+                                      : (newExtra.attendance_fields || []).filter((x) => x !== o.v),
+                                  })
+                                }
+                              />
+                              {o.l}
+                            </label>
+                          ))}
+                        </div>
                       </div>
                     </div>
 

@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   HelpCircle,
   Building,
@@ -44,7 +45,7 @@ export const ToggleCustomerStatusModal: React.FC<ToggleCustomerStatusModalProps>
   const willBeInactive = customer.status === 'Active';
   const targetStatus: 'Active' | 'Inactive' = willBeInactive ? 'Inactive' : 'Active';
 
-  return (
+  return createPortal(
     <div className="fixed inset-0 z-[9999] bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
       <div
         className="bg-white rounded-2xl shadow-2xl w-full max-w-md p-6 text-center border border-gray-100 transform transition-all animate-in fade-in zoom-in-95 duration-200"
@@ -164,5 +165,7 @@ export const ToggleCustomerStatusModal: React.FC<ToggleCustomerStatusModalProps>
         </div>
       </div>
     </div>
+    ,
+    document.body
   );
 };

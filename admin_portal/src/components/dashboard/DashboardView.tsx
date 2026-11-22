@@ -7,8 +7,11 @@ import {
   Plus,
   ArrowRight,
   CheckCircle,
+  Package,
 } from 'lucide-react';
-import type { Lead, Customer, SalesOrder, DashboardCardsConfig, ModuleVisibilityConfig } from '../../types/crm';
+import type { Lead, Customer, SalesOrder, DashboardCardsConfig, ModuleVisibilityConfig, InventoryItem } from '../../types/crm';
+import { StaffPerformance } from './StaffPerformance';
+import { DispatchMini } from './DispatchMini';
 
 interface DashboardViewProps {
   leads: Lead[];
@@ -18,6 +21,8 @@ interface DashboardViewProps {
   onOpenAddLead: () => void;
   onOpenAddCustomer: () => void;
   onOpenAddOrder: () => void;
+  /** opens the form for a new Proforma Invoice */
+  onOpenAddProforma?: () => void;
   onSelectLead?: (lead: Lead) => void;
   onSelectOrder?: (order: SalesOrder) => void;
   cardsConfig?: DashboardCardsConfig;
@@ -26,6 +31,20 @@ interface DashboardViewProps {
   onSetAllCards?: (visible: boolean) => void;
   moduleVisibility?: ModuleVisibilityConfig;
   isSaving?: boolean;
+  /** Admin / Manager: current stock of every product (opens Purchase → Inventory when onOpen is given) */
+  stock?: { items: InventoryItem[]; onOpen?: () => void };
+  /** invoices in the dispatch flow: pending ones to act on, finished ones with courier + tracking */
+  dispatch?: { orders: SalesOrder[]; customers: Customer[]; canAct: boolean; onOpen: (order: SalesOrder) => void };
+  /** monthly target ladder + top 10 clients / products (staff dashboard) */
+  performance?: {
+    orders: SalesOrder[];
+    customers: Customer[];
+    leads: Lead[];
+    staffList: string[];
+    currentUserName: string;
+    canPickStaff: boolean;
+    payments?: import('../../types/crm').PaymentRecord[];
+  };
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -36,6 +55,10 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenAddLead,
   onOpenAddCustomer,
   onOpenAddOrder,
+  onOpenAddProforma,
+  performance,
+  stock,
+  dispatch,
   moduleVisibility = {
     leads: true,
     customers: true,
@@ -82,8 +105,9 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* Quick Action Bar */}
-      <div className="bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-wrap items-center justify-between gap-3">
+      {/* Quick Action Bar (+ the small Dispatch box on its right) */}
+      <div className="flex flex-col lg:flex-row gap-4 lg:items-stretch">
+      <div className="flex-1 min-w-0 bg-white p-4 rounded-xl border border-gray-200 shadow-2xs flex flex-wrap content-between items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-bold text-gray-900 flex items-center gap-2">
             <span>Field Force & CRM Command Center</span>
@@ -112,6 +136,15 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
               <span>Add Customer</span>
             </button>
           )}
+          {moduleVisibility.sales !== false && onOpenAddProforma && (
+            <button
+              onClick={onOpenAddProforma}
+              className="inline-flex items-center space-x-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-colors cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Create Proforma Invoice</span>
+            </button>
+          )}
           {moduleVisibility.sales !== false && (
             <button
               onClick={onOpenAddOrder}
@@ -123,6 +156,11 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       </div>
+      {dispatch && <DispatchMini orders={dispatch.orders} customers={dispatch.customers} canAct={dispatch.canAct} onOpen={dispatch.onOpen} />}
+      </div>
+
+      {/* Monthly target + top 10 clients / products */}
+      {performance && moduleVisibility.sales !== false && <StaffPerformance {...performance} />}
 
       {/* 4 Metric KPI Cards */}
       {visibleKpiCount > 0 && (
@@ -256,6 +294,80 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           )}
         </div>
       )}
-    </div>
+
+      {/* Current stock (Admin / Manager): net stock of every product kept by the database */}
+      {stock && (() => {
+        const tracked = stock.items.filter((p) => p.track_stock !== false);
+        const state = (p: InventoryItem) => {
+          const q = Number(p.quantity || 0);
+          return q <= 0 ? 'out' : q <= Number(p.min_stock || 0) ? 'low' : 'in';
+        };
+        const out = tracked.filter((p) => state(p) === 'out').length;
+        const low = tracked.filter((p) => state(p) === 'low').length;
+        const pill = {
+          in: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+          low: 'bg-amber-50 text-amber-700 border-amber-200',
+          out: 'bg-rose-50 text-rose-700 border-rose-200',
+        } as const;
+        const label = { in: 'In Stock', low: 'Low Stock', out: 'Out of Stock' } as const;
+        return (
+          <div className="bg-white rounded-xl border border-gray-200 shadow-2xs overflow-hidden">
+            <div className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-2 border-b border-gray-100">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-blue-50 text-[#3949ab] flex items-center justify-center">
+                  <Package className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-bold text-gray-900">Current Stock</h3>
+                  <p className="text-[11px] text-gray-500">Opening + Purchased − Sold − Sample − Wastage</p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 text-[11px] font-semibold">
+                {low > 0 && <span className={`px-2 py-0.5 rounded-full border ${pill.low}`}>{low} Low</span>}
+                {out > 0 && <span className={`px-2 py-0.5 rounded-full border ${pill.out}`}>{out} Out</span>}
+                {stock.onOpen && (
+                  <button onClick={stock.onOpen} className="text-[#3949ab] hover:underline flex items-center gap-0.5 cursor-pointer">
+                    Inventory <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600">
+                  <tr>
+                    <th className="px-5 py-2 text-left font-semibold">Product</th>
+                    <th className="px-3 py-2 text-right font-semibold">Stock</th>
+                    <th className="px-5 py-2 text-left font-semibold">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {tracked.map((p) => {
+                    const s = state(p);
+                    return (
+                      <tr key={p.id}>
+                        <td className="px-5 py-2.5 font-semibold text-gray-900">{p.name}</td>
+                        <td className={`px-3 py-2.5 text-right font-bold whitespace-nowrap ${Number(p.quantity) < 0 ? 'text-rose-600' : 'text-[#1a237e]'}`}>
+                          {Number(p.quantity || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 })} {p.unit || ''}
+                        </td>
+                        <td className="px-5 py-2.5">
+                          <span className={`px-2 py-0.5 rounded-full border text-[11px] font-semibold ${pill[s]}`}>{label[s]}</span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {tracked.length === 0 && (
+                    <tr>
+                      <td colSpan={3} className="px-5 py-6 text-center text-gray-400">
+                        No products with stock yet
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        );
+      })()}    </div>
   );
 };
