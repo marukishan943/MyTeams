@@ -9,6 +9,23 @@ function fail(error: { message: string } | null, data?: unknown): void {
   if (d && d.success === false) throw new Error(d.error || 'Request failed');
 }
 
+export interface FeatureLogEntry {
+  flag: string;
+  old_value: boolean;
+  new_value: boolean;
+  note: string | null;
+  changed_by: string | null;
+  changed_at: string;
+}
+
+export interface CompanyFeatures {
+  flags: Record<string, boolean>;
+  has_settings: boolean;
+  /** number of warehouses; null = warehouses not set up in the database */
+  warehouses: number | null;
+  log: FeatureLogEntry[];
+}
+
 export interface NewCompanyInput {
   name: string;
   max_users: number;
@@ -51,6 +68,27 @@ export const platformService = {
       p_notes: c.notes ?? null,
     });
     fail(error, data);
+  },
+
+  /** one company's feature switches + its last 20 switch changes (platform owner only, checked in the database) */
+  async getFeatures(companyId: string): Promise<CompanyFeatures> {
+    const { data, error } = await supabase.rpc('platform_get_company_features', { p_company: companyId });
+    fail(error);
+    const d = (data || {}) as Partial<CompanyFeatures>;
+    return { flags: d.flags || {}, has_settings: d.has_settings === true, warehouses: d.warehouses ?? null, log: d.log || [] };
+  },
+
+  /** change ONE switch; `expected` = the value the screen showed (refused if it changed meanwhile) */
+  async setFeature(companyId: string, flag: string, on: boolean, expected: boolean): Promise<{ changed: boolean; note?: string | null }> {
+    const { data, error } = await supabase.rpc('platform_set_company_feature', {
+      p_company: companyId,
+      p_flag: flag,
+      p_on: on,
+      p_expected: expected,
+    });
+    fail(error, data);
+    const d = (data || {}) as { changed?: boolean; note?: string | null };
+    return { changed: d.changed === true, note: d.note ?? null };
   },
 
   async setUserPassword(email: string, password: string): Promise<void> {

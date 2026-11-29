@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Building2, IndianRupee, KeyRound, Loader2, LogOut, Pencil, Plus, RefreshCw, ShieldCheck, UserPlus, Users } from 'lucide-react';
+import { Building2, IndianRupee, KeyRound, Loader2, LogOut, Pencil, Plus, RefreshCw, ShieldCheck, SlidersHorizontal, UserPlus, Users } from 'lucide-react';
+import { CompanyFeaturesModal } from './CompanyFeaturesModal';
 import { Modal } from '../common/Modal';
 import { confirmDialog } from '../common/confirmDialog';
 import { platformService, type NewCompanyInput } from '../../services/platformService';
@@ -74,6 +75,7 @@ export const PlatformConsole: React.FC<{ standalone?: boolean }> = ({ standalone
   const [pwEmail, setPwEmail] = useState('');
   const [pwValue, setPwValue] = useState('');
   const [adminFor, setAdminFor] = useState<PlatformCompany | null>(null);
+  const [featuresFor, setFeaturesFor] = useState<PlatformCompany | null>(null);
   const [adminDraft, setAdminDraft] = useState({ first: '', last: '', email: '', mobile: '', password: '' });
   const [modalError, setModalError] = useState('');
   // subscription billing
@@ -306,6 +308,14 @@ export const PlatformConsole: React.FC<{ standalone?: boolean }> = ({ standalone
                         </button>
                         <button
                           type="button"
+                          title="Features: switch this company's features on / off"
+                          onClick={() => setFeaturesFor(c)}
+                          className="p-1.5 text-gray-500 hover:text-[#1a237e] hover:bg-[#1a237e]/10 rounded-lg cursor-pointer"
+                        >
+                          <SlidersHorizontal className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           title="Edit limit, validity, name, price"
                           onClick={() => {
                             setModalError('');
@@ -355,6 +365,8 @@ export const PlatformConsole: React.FC<{ standalone?: boolean }> = ({ standalone
         <Users className="w-3.5 h-3.5" /> Users counts only active users. A company at its limit can still deactivate someone to free a seat.
         You do not see any company's leads, invoices or other data from here.
       </p>
+
+      <CompanyFeaturesModal company={featuresFor} onClose={() => setFeaturesFor(null)} onChanged={flash} />
 
       <BillingSettingsModal
         open={billingSettingsOpen}
