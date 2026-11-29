@@ -48,7 +48,7 @@ import { ExpenseApproveModal } from './components/expenses/ExpenseApproveModal';
 // Reports & Settings Components
 import { ReportsView } from './components/reports/ReportsView';
 import { PurchaseView } from './components/purchase/PurchaseView';
-import { canSeeAnyPurchase, findRolePermissions, purchasePermission, purchaseSections, roleService } from './services/roleService';
+import { canSeeAnyPurchase, DEFAULT_ROLE_PERMISSIONS, findRolePermissions, purchasePermission, purchaseSections, roleService } from './services/roleService';
 import type { RoleModulePermission, RolePermissions, Warehouse, WarehouseStockMap } from './types/crm';
 import { newDispatch, type DispatchChoiceValue } from './components/sales/DispatchChoice';
 import { SettingsView } from './components/settings/SettingsView';
@@ -426,6 +426,8 @@ export function App() {
   const [templatePerm, setTemplatePerm] = useState<RoleModulePermission | undefined>(undefined);
   // Purchase → Warehouses (flag `multi_warehouse`): rights of the user's role, Settings → Roles → Warehouses
   const [warehousePerm, setWarehousePerm] = useState<RoleModulePermission | undefined>(undefined);
+  // the whole role (Quick Questions shows only the questions the role has rights for); null = not loaded yet
+  const [rolePerms, setRolePerms] = useState<RolePermissions | null>(null);
   useEffect(() => {
     if (!user) return;
     let alive = true;
@@ -439,6 +441,7 @@ export function App() {
         setRoleDashboard(perms.dashboard);
         setTemplatePerm(perms.templates);
         setWarehousePerm(perms.warehouses);
+        setRolePerms(perms);
       })
       .catch(() => undefined);
     return () => {
@@ -455,6 +458,14 @@ export function App() {
   // the Purchase menu also opens for someone who has only the Warehouses right
   const canSeePurchase = canSeeAnyPurchase(purchasePerm) || warehouseAccess.view;
   const canSeeTemplates = featureFlags.templates_module === true && (isAdmin || templatePerm?.enabled === true);
+  // Quick Questions: a module right from Settings → Roles (Admin always; a role saved without it gets its level's default;
+  // until the role is loaded nothing extra is shown)
+  const roleAllows = (m: 'leads' | 'inventory' | 'expenses' | 'invoices') => {
+    if (isAdmin) return true;
+    if (!rolePerms) return false;
+    const level = user?.role === 'manager' ? 'manager' : 'staff';
+    return (rolePerms[m] ?? DEFAULT_ROLE_PERMISSIONS[level][m])?.enabled === true;
+  };
   const fullName = (u: TeamUser) => `${u.first_name} ${u.last_name}`.trim();
   const myTeamNames = (() => {
     const me = currentUserName.trim().toLowerCase();
@@ -1930,11 +1941,57 @@ export function App() {
           currentUserName={currentUserName}
           canSeeTeam={isAdmin || user?.role === 'manager'}
           show={{
-            leads_week: moduleVisibility.leads !== false,
+            leads_week: moduleVisibility.leads !== false && roleAllows('leads'),
+            leads_by_stage: moduleVisibility.leads !== false && roleAllows('leads'),
+            // follow-ups: the Tasks module itself (each user only gets the tasks they can see)
+            tasks_today: taskManager,
             overdue: taskManager,
+            // same rule as the target card on the dashboard
             sales_target: moduleVisibility.sales !== false,
-            low_stock: moduleVisibility.sales !== false,
-            expenses_month: moduleVisibility.expenses !== false,
+            top_customers: moduleVisibility.sales !== false && roleAllows('invoices'),
+            pending_payments: moduleVisibility.sales !== false && roleAllows('invoices'),
+            dispatch_pending: moduleVisibility.sales !== false && (isAdmin || user?.role === 'manager'),
+            low_stock: moduleVisibility.sales !== false && roleAllows('inventory'),
+            expenses_month: moduleVisibility.expenses !== false && roleAllows('expenses'),
+          }}
+          nav={{
+            leadsCreated: (from, to, staff) => {
+              const who = staff && staff !== 'Unassigned' ? staff.trim().toLowerCase() : staff === 'Unassigned' ? '' : null;
+              const ids = leads
+                .filter((l) => {
+                  const t = new Date(l.date || l.created_at).getTime();
+                  return t >= from && t < to && (who === null || (l.staff_name || '').trim().toLowerCase() === who);
+                })
+                .map((l) => l.id);
+              openLeadsWith({ ids, label: `Leads this week${staff ? ` · ${staff}` : ''}` });
+            },
+            leadsInStage: (stage) => openLeadsWith({ stage }),
+            openLead: (id) => {
+              const l = leads.find((x) => x.id === id);
+              if (l) setDetailLead(l);
+            },
+            openTasks: taskManager ? () => setCurrentTab('tasks') : undefined,
+            openSales: () => setCurrentTab('sales'),
+            openOrder: (id) => {
+              const o = orders.find((x) => x.id === id);
+              if (o) setDetailOrder(o);
+            },
+            openCustomer: (id) => {
+              const c = customers.find((x) => x.id === id);
+              if (c) setDetailCustomer(c);
+            },
+            openInventory: purchaseSections(purchasePerm).inventory.view
+              ? () => {
+                  try {
+                    sessionStorage.setItem('mt-purchase-tab', 'inventory');
+                  } catch {
+                    /* ignore */
+                  }
+                  setCurrentTab('purchase');
+                }
+              : undefined,
+            openExpenses: () => setCurrentTab('expenses'),
+            stageLabel,
           }}
         />
       )}
