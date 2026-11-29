@@ -5,6 +5,7 @@ import { ResetPasswordView } from './components/auth/ResetPasswordView';
 import { Sidebar } from './components/common/Sidebar';
 import { Menu } from 'lucide-react';
 import { ToastContainer, type ToastMessage } from './components/common/Toast';
+import { QuickAskBot } from './components/common/QuickAskBot';
 import { DashboardView } from './components/dashboard/DashboardView';
 import { TaskBoard } from './components/tasks/TaskBoard';
 import { DashboardCharts } from './components/tasks/DashboardCharts';
@@ -1370,7 +1371,6 @@ export function App() {
             <div className="flex items-center justify-center py-24">
               <div className="text-center space-y-3">
                 <div className="w-8 h-8 border-3 border-[#3949ab] border-t-transparent rounded-full animate-spin mx-auto" />
-                <p className="text-xs text-gray-500">Connecting to Supabase...</p>
               </div>
             </div>
           ) : (
@@ -1923,6 +1923,21 @@ export function App() {
         onResetDefaults={handleResetDefaults}
         isSaving={isSavingVisibility}
       />
+
+      {/* Quick-question chat (general, every company): fixed queries, no AI */}
+      {!isLoadingData && (
+        <QuickAskBot
+          currentUserName={currentUserName}
+          canSeeTeam={isAdmin || user?.role === 'manager'}
+          show={{
+            leads_week: moduleVisibility.leads !== false,
+            overdue: taskManager,
+            sales_target: moduleVisibility.sales !== false,
+            low_stock: moduleVisibility.sales !== false,
+            expenses_month: moduleVisibility.expenses !== false,
+          }}
+        />
+      )}
 
       {/* Toast Alerts */}
       <ToastContainer toasts={toasts} onDismiss={removeToast} />
