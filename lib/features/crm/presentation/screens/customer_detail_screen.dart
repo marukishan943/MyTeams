@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -84,29 +85,19 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
     }
   }
 
-  void _showDeleteDialog(Customer customer) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Customer'),
-        content: Text('Are you sure you want to delete "${customer.name}"?'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(foregroundColor: Colors.red),
-            onPressed: () {
-              Navigator.pop(ctx);
-              context.read<CustomerBloc>().add(DeleteCustomerEvent(customer.id));
-              Navigator.pop(context);
-            },
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+  Future<void> _showDeleteDialog(Customer customer) async {
+    final bloc = context.read<CustomerBloc>();
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Delete Customer',
+      message: 'Delete "${customer.name}"? This cannot be undone.',
+      confirmText: 'Delete',
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
     );
+    if (!ok || !mounted) return;
+    bloc.add(DeleteCustomerEvent(customer.id));
+    Navigator.pop(context);
   }
 
   void _sendNote(BuildContext context, String customerId, [String? staffName]) {
@@ -500,7 +491,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                         Text(
                           customer.createdBy.isNotEmpty
                               ? customer.createdBy
-                              : 'ISUN BEVERAGES',
+                              : '-',
                           style: const TextStyle(
                             fontSize: 14,
                             fontWeight: FontWeight.bold,

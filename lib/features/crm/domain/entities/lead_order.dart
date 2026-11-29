@@ -47,7 +47,7 @@ class OrderPayment extends Equatable {
       'amount': amount,
       'mode': mode,
       'date': date.toIso8601String().split('T')[0],
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
   }
 
@@ -58,10 +58,10 @@ class OrderPayment extends Equatable {
       amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
       mode: json['mode']?.toString() ?? 'Online',
       date: json['date'] != null
-          ? DateTime.tryParse(json['date'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['date'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
     );
   }

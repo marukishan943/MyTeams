@@ -1,9 +1,7 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../../screens/splash_screen.dart';
-import '../../screens/onboarding_screen.dart';
 import '../../screens/login_screen.dart';
-import '../../screens/signup_screen.dart';
 import '../../screens/forgot_password_screen.dart';
 import '../../screens/otp_verification_screen.dart';
 import '../../screens/reset_password_screen.dart';
@@ -35,19 +33,9 @@ final GoRouter appRouter = GoRouter(
       builder: (context, state) => const SplashScreen(),
     ),
     GoRoute(
-      path: '/onboarding',
-      name: 'onboarding',
-      builder: (context, state) => const OnboardingScreen(),
-    ),
-    GoRoute(
       path: '/login',
       name: 'login',
       builder: (context, state) => const LoginScreen(),
-    ),
-    GoRoute(
-      path: '/signup',
-      name: 'signup',
-      builder: (context, state) => const SignUpScreen(),
     ),
     GoRoute(
       path: '/forgot-password',

@@ -56,14 +56,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
 
     final uniqueTerritories = {
       'All',
-      'PAL/RAVKI/LODHIKA',
-      'METODA',
-      'RAJKOT',
-      'GONDAL',
-      'AHMEDABAD',
-      'SURAT',
-      'VADODARA',
-      'BHAVNAGAR',
       ...allCustomers.map((c) => c.territory).where((t) => t.isNotEmpty && t != 'Please Select')
     };
     final territoryList = uniqueTerritories.toList();

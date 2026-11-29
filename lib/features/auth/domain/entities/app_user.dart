@@ -12,8 +12,6 @@ class AppUser extends Equatable {
     this.authProvider,
   });
 
-  bool get isGoogleAuth => authProvider == 'google';
-
   @override
   List<Object?> get props => [id, email, authProvider];
 }

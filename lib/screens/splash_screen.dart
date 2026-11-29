@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import '../core/di/injection_container.dart';
 import '../features/auth/domain/repositories/auth_repository.dart';
+import '../features/auth/presentation/bloc/auth_bloc.dart';
+import '../features/auth/presentation/bloc/auth_state.dart';
 import '../theme/app_colors.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -44,16 +47,34 @@ class _SplashScreenState extends State<SplashScreen>
     _animationController.forward();
 
     // Navigation timer
-    Future.delayed(const Duration(milliseconds: 2200), () {
-      if (mounted) {
-        final currentUser = sl<AuthRepository>().currentUser;
-        if (currentUser != null) {
-          context.go('/dashboard');
-        } else {
-          context.go('/onboarding');
-        }
+    Future.delayed(const Duration(milliseconds: 2200), _route);
+  }
+
+  /// Saved session → dashboard only once the account check has passed (see AuthBloc); otherwise → login.
+  Future<void> _route() async {
+    if (!mounted) return;
+    if (sl<AuthRepository>().currentUser == null) {
+      context.go('/login');
+      return;
+    }
+    final bloc = context.read<AuthBloc>();
+    AuthState state = bloc.state;
+    if (state is! Authenticated && state is! AuthFailure && state is! Unauthenticated) {
+      state = await bloc.stream
+          .firstWhere((s) => s is Authenticated || s is AuthFailure || s is Unauthenticated)
+          .timeout(const Duration(seconds: 12), onTimeout: () => Unauthenticated());
+    }
+    if (!mounted) return;
+    if (state is Authenticated) {
+      context.go('/dashboard');
+    } else {
+      if (state is AuthFailure) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(state.errorMessage), backgroundColor: AppColors.error, behavior: SnackBarBehavior.floating),
+        );
       }
-    });
+      context.go('/login');
+    }
   }
 
   @override

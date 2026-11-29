@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/services/role_permission_service.dart';
+import '../../domain/entities/app_user.dart';
 import '../../domain/repositories/auth_repository.dart';
 import 'auth_event.dart';
 import 'auth_state.dart';
@@ -7,6 +9,8 @@ import 'auth_state.dart';
 class AuthBloc extends Bloc<AuthEvent, AuthState> {
   final AuthRepository _authRepository;
   StreamSubscription? _authSubscription;
+  /// a password sign-in is running: it checks the account itself, so the session event it causes is not checked twice
+  bool _signingIn = false;
 
   AuthBloc({required AuthRepository authRepository})
       : _authRepository = authRepository,
@@ -14,12 +18,10 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     on<AuthCheckRequested>(_onAuthCheckRequested);
     on<AuthUserChanged>(_onAuthUserChanged);
     on<AuthSignInRequested>(_onAuthSignInRequested);
-    on<AuthSignUpRequested>(_onAuthSignUpRequested);
     on<AuthSignOutRequested>(_onAuthSignOutRequested);
     on<AuthPasswordResetRequested>(_onAuthPasswordResetRequested);
     on<AuthOTPVerificationRequested>(_onAuthOTPVerificationRequested);
     on<AuthPasswordResetSubmitted>(_onAuthPasswordResetSubmitted);
-    on<AuthGoogleSignInRequested>(_onAuthGoogleSignInRequested);
     on<AuthChangePasswordRequested>(_onAuthChangePasswordRequested);
 
     _authSubscription = _authRepository.authStateChanges.listen((user) {
@@ -33,15 +35,34 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     return super.close();
   }
 
-  void _onAuthUserChanged(
+  /// A session only counts as signed in once the account check passes (active member of an active company)
+  /// and the role's rights are loaded, so the dashboard opens with the right modules.
+  Future<void> _admit(AppUser user, Emitter<AuthState> emit) async {
+    try {
+      final company = await _authRepository.verifyAccess();
+      if (company != null) RolePermissionService.instance.setCompanyName(company);
+      await RolePermissionService.instance.syncPermissions();
+      emit(Authenticated(user: user));
+    } catch (e) {
+      RolePermissionService.instance.clear();
+      emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
+    }
+  }
+
+  Future<void> _onAuthUserChanged(
     AuthUserChanged event,
     Emitter<AuthState> emit,
-  ) {
-    if (event.user != null) {
-      emit(Authenticated(user: event.user!));
-    } else {
+  ) async {
+    final user = event.user;
+    if (user == null) {
+      RolePermissionService.instance.clear();
       emit(Unauthenticated());
+      return;
     }
+    // token refreshes for the same, already admitted user need no new check
+    if (_signingIn) return;
+    if (state is Authenticated && (state as Authenticated).user.id == user.id) return;
+    await _admit(user, emit);
   }
 
   Future<void> _onAuthCheckRequested(
@@ -51,7 +72,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     try {
       final user = _authRepository.currentUser;
       if (user != null) {
-        emit(Authenticated(user: user));
+        await _admit(user, emit);
       } else {
         emit(Unauthenticated());
       }
@@ -65,30 +86,17 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     Emitter<AuthState> emit,
   ) async {
     emit(AuthLoading());
+    _signingIn = true;
     try {
       final user = await _authRepository.signInWithEmail(
         email: event.email,
         password: event.password,
       );
-      emit(Authenticated(user: user));
+      await _admit(user, emit);
     } catch (e) {
       emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
-    }
-  }
-
-  Future<void> _onAuthSignUpRequested(
-    AuthSignUpRequested event,
-    Emitter<AuthState> emit,
-  ) async {
-    emit(AuthLoading());
-    try {
-      final user = await _authRepository.signUpWithEmail(
-        email: event.email,
-        password: event.password,
-      );
-      emit(Authenticated(user: user));
-    } catch (e) {
-      emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
+    } finally {
+      _signingIn = false;
     }
   }
 
@@ -99,6 +107,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     emit(AuthLoading());
     try {
       await _authRepository.signOut();
+      RolePermissionService.instance.clear();
       emit(Unauthenticated());
     } catch (e) {
       emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
@@ -142,19 +151,6 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     try {
       await _authRepository.resetPassword(newPassword: event.newPassword);
       emit(AuthPasswordResetSuccess());
-    } catch (e) {
-      emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
-    }
-  }
-
-  Future<void> _onAuthGoogleSignInRequested(
-    AuthGoogleSignInRequested event,
-    Emitter<AuthState> emit,
-  ) async {
-    try {
-      await _authRepository.signInWithGoogle();
-      // We don't emit Authenticated here.
-      // The _authSubscription handles the deep link resolution.
     } catch (e) {
       emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
     }

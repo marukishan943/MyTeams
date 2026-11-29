@@ -1,11 +1,11 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../../../../core/services/crm_lists_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/entities/lead_enums.dart';
 import '../bloc/lead_bloc.dart';
 import '../bloc/lead_event.dart';
@@ -32,14 +32,14 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
   int _currentStep = 0; // 0 = Contact, 1 = Lead
 
   // ─── Contact step fields ────────────────────────────────────────────
-  String _selectedStaff = 'ADMIN ADMIN';
+  String _selectedStaff = '';
   final _nameController = TextEditingController();
   final _companyController = TextEditingController();
   final _phoneController = TextEditingController(text: '+91');
   final _emailController = TextEditingController();
   final _websiteController = TextEditingController();
   final _gstController = TextEditingController();
-  String _selectedTerritory = 'METODA';
+  String _selectedTerritory = 'Please Select';
   bool _showAddressDetails = false;
   final _addressController = TextEditingController();
   final _cityController = TextEditingController();
@@ -60,24 +60,9 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
   final ImagePicker _picker = ImagePicker();
   final List<LeadImageData> _selectedVisitImages = [];
 
-  List<String> _staffList = [
-    'ADMIN ADMIN',
-    'JITESHBHAI VASANIYA',
-    'Kishan Maru',
-    'Mehul Ajagya',
-    'Sachin Chauhan',
-  ];
+  List<String> _staffList = [];
 
-  final List<String> _territoryList = [
-    'METODA',
-    'AHMEDABAD',
-    'RAJKOT',
-    'GONDAL',
-    'SURAT',
-    'VADODARA',
-    'BHAVNAGAR',
-    'PETLAD',
-  ];
+  List<String> _territoryList = ['Please Select'];
 
   @override
   void initState() {
@@ -86,33 +71,21 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
     _fetchAdminUsers();
   }
 
+  /// Team members and territories from the same lists the web portal uses; the signed-in person is preselected
   Future<void> _fetchAdminUsers() async {
-    try {
-      final response = await Supabase.instance.client
-          .from('team_users')
-          .select('first_name, last_name, is_active')
-          .order('first_name', ascending: true);
-
-      final List<String> loaded = [];
-      for (final item in response) {
-        if (item['is_active'] == false) continue;
-        final first = (item['first_name'] ?? '').toString().trim();
-        final last = (item['last_name'] ?? '').toString().trim();
-        final fullName = [first, last].where((s) => s.isNotEmpty).join(' ');
-        if (fullName.isNotEmpty && !loaded.contains(fullName)) {
-          loaded.add(fullName);
-        }
+    final staff = await CrmListsService.staff();
+    final terr = await CrmListsService.territories();
+    if (!mounted) return;
+    setState(() {
+      if (staff.isNotEmpty) {
+        _staffList = staff;
+        if (!_staffList.contains(_selectedStaff)) _selectedStaff = CrmListsService.defaultStaff(staff);
       }
-
-      if (loaded.isNotEmpty && mounted) {
-        setState(() {
-          _staffList = loaded;
-          if (!_staffList.contains(_selectedStaff)) {
-            _selectedStaff = _staffList.first;
-          }
-        });
+      _territoryList = ['Please Select', ...terr.names];
+      if (!_territoryList.contains(_selectedTerritory)) {
+        _selectedTerritory = terr.defaultName.isNotEmpty ? terr.defaultName : 'Please Select';
       }
-    } catch (_) {}
+    });
   }
 
   /// Recover photos if Android OS killed the activity while camera was active
@@ -1066,7 +1039,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
       'email': _emailController.text.trim(),
       'website': _websiteController.text.trim(),
       'gst': _gstController.text.trim(),
-      'territory': _selectedTerritory,
+      'territory': _selectedTerritory == 'Please Select' ? '' : _selectedTerritory,
       'address': _addressController.text.trim(),
       'city': _cityController.text.trim(),
       'state': _stateController.text.trim(),

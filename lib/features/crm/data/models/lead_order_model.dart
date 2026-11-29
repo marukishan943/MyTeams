@@ -72,10 +72,10 @@ class LeadOrderModel extends LeadOrder {
       orderNumber: json['order_number']?.toString() ?? '',
       staffName: json['staff_name']?.toString() ?? '',
       date: json['date'] != null
-          ? DateTime.tryParse(json['date'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['date'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       dueDate: json['due_date'] != null
-          ? DateTime.tryParse(json['due_date'].toString())
+          ? DateTime.tryParse(json['due_date'].toString())?.toLocal()
           : null,
       status: status,
       taxableAmount: (json['taxable_amount'] as num?)?.toDouble() ?? 0.0,
@@ -87,7 +87,7 @@ class LeadOrderModel extends LeadOrder {
       items: itemsList,
       payments: paymentsList,
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       type: json['type']?.toString() ?? 'order',
     );
@@ -108,7 +108,7 @@ class LeadOrderModel extends LeadOrder {
       'round_off': roundOff,
       'total_amount': totalAmount,
       'items': items.map((e) => e.toJson()).toList(),
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
       'type': type,
     };
     if (includeId && id.isNotEmpty) {

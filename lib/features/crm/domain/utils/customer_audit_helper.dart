@@ -1,8 +1,12 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../../core/services/role_permission_service.dart';
 
 class CustomerAuditHelper {
   /// Resolves the display name of the current authenticated user or staff member.
   static String getAuthorName([String? fallbackStaffName]) {
+    // the signed-in person's name from team_users (same name the web portal shows)
+    final me = RolePermissionService.instance.userName.trim();
+    if (me.isNotEmpty) return me.toUpperCase();
     try {
       final user = Supabase.instance.client.auth.currentUser;
       if (user != null) {

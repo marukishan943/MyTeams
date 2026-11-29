@@ -11,32 +11,6 @@ class AuthRepositoryImpl implements AuthRepository {
 
 
   @override
-  Future<AppUser> signUpWithEmail({
-    required String email,
-    required String password,
-  }) async {
-    try {
-      final response = await _supabaseClient.auth.signUp(
-        email: email,
-        password: password,
-      );
-      final user = response.user;
-      if (user == null) {
-        throw const FormatException('Signup was successful, but no user data was returned.');
-      }
-      return AppUser(
-        id: user.id, 
-        email: user.email ?? '',
-        authProvider: user.appMetadata['provider'] as String?,
-      );
-    } on supabase.AuthException catch (e) {
-      throw Exception(e.message);
-    } catch (e) {
-      throw Exception('An unexpected error occurred during signup: $e');
-    }
-  }
-
-  @override
   Future<AppUser> signInWithEmail({
     required String email,
     required String password,
@@ -65,6 +39,39 @@ class AuthRepositoryImpl implements AuthRepository {
     } catch (e) {
       throw Exception('An unexpected error occurred during signin: $e');
     }
+  }
+
+  /// Same messages as the web portal's login.
+  static const Map<String, String> _blockedMessages = {
+    'not_member': 'This account is not an active team member. Ask your administrator to add you in Settings > Users.',
+    'inactive': 'Your account has been deactivated. Contact your company admin.',
+    'suspended': "Your company's account is not active. Contact your company admin.",
+    'expired': "Your company's subscription has expired. Contact your company admin to renew.",
+  };
+
+  @override
+  Future<String?> verifyAccess() async {
+    dynamic data;
+    try {
+      data = await _supabaseClient.rpc('my_account');
+    } catch (e) {
+      // could not ask (offline / server busy): don't lock the user out; the database still protects the data
+      debugPrint('my_account check failed: $e');
+      return null;
+    }
+    final account = data is Map ? Map<String, dynamic>.from(data) : <String, dynamic>{};
+    final reason = account['blocked_reason']?.toString();
+    final company = account['company'] is Map ? Map<String, dynamic>.from(account['company'] as Map) : null;
+    if ((reason != null && reason.isNotEmpty) || company == null) {
+      final message = account['is_platform_admin'] == true && (reason == null || reason == 'not_member')
+          ? 'This is the platform owner account. Please use the MyTeams web portal.'
+          : _blockedMessages[reason] ?? _blockedMessages['not_member']!;
+      try {
+        await _supabaseClient.auth.signOut();
+      } catch (_) {}
+      throw Exception(message);
+    }
+    return company['name']?.toString();
   }
 
   @override
@@ -122,27 +129,6 @@ class AuthRepositoryImpl implements AuthRepository {
       throw Exception(e.message);
     } catch (e) {
       throw Exception('An unexpected error occurred: $e');
-    }
-  }
-
-  @override
-  Future<void> signInWithGoogle() async {
-    try {
-      // Initiate Supabase OAuth flow with Google
-      // On success, the deep link callback will trigger authStateChanges
-      // which AuthBloc is listening to.
-      final bool launched = await _supabaseClient.auth.signInWithOAuth(
-        supabase.OAuthProvider.google,
-        redirectTo: kIsWeb ? null : 'io.supabase.flutter://login-callback/',
-      );
-
-      if (!launched) {
-        throw Exception('Google authentication failed to launch.');
-      }
-    } on supabase.AuthException catch (e) {
-      throw Exception(e.message);
-    } catch (e) {
-      throw Exception('Google sign-in error: $e');
     }
   }
 

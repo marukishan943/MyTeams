@@ -74,12 +74,12 @@ class CustomerModel extends Customer {
               ?.map((e) => e.toString())
               .toList() ??
           const [],
-      createdBy: json['created_by']?.toString() ?? 'ISUN BEVERAGES',
+      createdBy: json['created_by']?.toString() ?? '',
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       updatedAt: json['updated_at'] != null
-          ? DateTime.tryParse(json['updated_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['updated_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
     );
   }
@@ -104,7 +104,7 @@ class CustomerModel extends Customer {
       'country': country,
       'visit_images': visitImages,
       'created_by': createdBy,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
     if (includeId && id.isNotEmpty) {
       map['id'] = id;

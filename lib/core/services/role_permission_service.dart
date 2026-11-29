@@ -16,9 +16,9 @@ class RolePermissionService extends ChangeNotifier {
   Map<String, dynamic> get permissions => Map.unmodifiable(_permissions);
   bool get isInitialized => _isInitialized;
 
-  bool get isAdmin => _currentRole.toLowerCase() == 'admin';
-  bool get isManager => _currentRole.toLowerCase() == 'manager';
-  bool get isStaff => _currentRole.toLowerCase() == 'staff';
+  bool get isAdmin => _currentRole.trim().toLowerCase() == 'admin';
+  bool get isManager => _currentRole.trim().toLowerCase() == 'manager';
+  bool get isStaff => !isAdmin && !isManager;
 
   // ─── Default Fallback Permissions ──────────────────────────────────
   static final Map<String, dynamic> defaultAdminPermissions = {
@@ -84,61 +84,79 @@ class RolePermissionService extends ChangeNotifier {
     'users': {'enabled': false, 'add': false, 'edit': false, 'delete': false},
   };
 
+  // ─── Signed-in user & company (shown in the menu / dashboard) ─────
+  String _userName = '';
+  String _companyName = '';
+  String get userName => _userName;
+  String get companyName => _companyName;
+
+  /// Forget everything about the previous user (call on sign-out).
+  void clear() {
+    _currentRole = 'Staff';
+    _permissions = {};
+    _userName = '';
+    _companyName = '';
+    _isInitialized = false;
+    notifyListeners();
+  }
+
+  /// Company name from the database's my_account() (the same call the web portal makes at login).
+  void setCompanyName(String name) {
+    _companyName = name;
+    notifyListeners();
+  }
+
   // ─── Cloud Sync ───────────────────────────────────────────────────
+  /// Loads the user's role and its rights exactly like the web portal: the role name from team_users,
+  /// its permissions from the roles table (matched by name, then by access level), else the defaults.
   Future<void> syncPermissions() async {
     try {
       final client = Supabase.instance.client;
       final user = client.auth.currentUser;
-      final email = user?.email ?? '';
+      final email = (user?.email ?? '').trim();
 
       String roleName = 'Staff';
-      Map<String, dynamic>? customUserPerms;
 
-      // 1. Match current user in team_users
+      // 1. The current user's row in team_users (row-level security only returns their own company)
       if (email.isNotEmpty) {
         try {
           final teamRes = await client
               .from('team_users')
-              .select('role, permissions')
-              .eq('email', email)
+              .select('first_name, last_name, role')
+              .ilike('email', email)
               .maybeSingle();
 
           if (teamRes != null) {
-            if (teamRes['role'] != null) {
+            if (teamRes['role'] != null && teamRes['role'].toString().trim().isNotEmpty) {
               roleName = teamRes['role'].toString();
             }
-            if (teamRes['permissions'] is Map && (teamRes['permissions'] as Map).isNotEmpty) {
-              customUserPerms = Map<String, dynamic>.from(teamRes['permissions'] as Map);
-            }
-          } else if (email.toLowerCase().contains('admin')) {
-            roleName = 'Admin';
+            _userName = '${teamRes['first_name'] ?? ''} ${teamRes['last_name'] ?? ''}'.trim();
           }
         } catch (_) {}
       }
 
       _currentRole = roleName;
+      // Admin / Manager / Staff level comes from the role name, as on the web portal and in the database
+      final lower = roleName.trim().toLowerCase();
 
-      // If user has specific overrides, apply them
-      if (customUserPerms != null && customUserPerms.isNotEmpty) {
-        _permissions = customUserPerms;
-        _isInitialized = true;
-        notifyListeners();
-        return;
-      }
-
-      // 2. Fetch role permissions from Supabase 'roles' table
+      // 2. Role permissions from the 'roles' table: by name, else by its access level
       try {
-        final roleRes = await client
-            .from('roles')
-            .select('permissions')
-            .ilike('name', roleName)
-            .maybeSingle();
-
-        if (roleRes != null && roleRes['permissions'] is Map) {
-          _permissions = Map<String, dynamic>.from(roleRes['permissions'] as Map);
-          _isInitialized = true;
-          notifyListeners();
-          return;
+        final roles = await client.from('roles').select('name, access, permissions');
+        Map<String, dynamic>? match;
+        for (final r in (roles as List)) {
+          if (r is Map && (r['name'] ?? '').toString().trim().toLowerCase() == lower) match = Map<String, dynamic>.from(r);
+        }
+        match ??= (roles).cast<dynamic>().whereType<Map>().map((r) => Map<String, dynamic>.from(r)).firstWhere(
+              (r) => (r['access'] ?? '').toString().trim().toLowerCase() == lower,
+              orElse: () => <String, dynamic>{},
+            );
+        if (match.isNotEmpty) {
+          if (match['permissions'] is Map) {
+            _permissions = Map<String, dynamic>.from(match['permissions'] as Map);
+            _isInitialized = true;
+            notifyListeners();
+            return;
+          }
         }
       } catch (_) {}
 
@@ -186,14 +204,27 @@ class RolePermissionService extends ChangeNotifier {
 
   // ─── Granular Permission Checks ───────────────────────────────────
 
-  /// Checks if a module is enabled for the current role
+  /// The role's setting for [module]; a role saved without it gets its level's default (as on the web portal)
+  dynamic _module(String module) {
+    if (_permissions.containsKey(module)) return _permissions[module];
+    final defaults = isAdmin ? defaultAdminPermissions : isManager ? defaultManagerPermissions : defaultStaffPermissions;
+    return defaults[module];
+  }
+
+  /// Checks if a module is enabled for the current role (Admin: always)
   bool canViewModule(String module) {
     if (isAdmin) return true;
-    final mod = _permissions[module];
+    final mod = _module(module);
     if (mod is bool) return mod;
-    if (mod is Map) return mod['enabled'] != false;
-    return true;
+    if (mod is Map) return mod['enabled'] == true;
+    return false;
   }
+
+  // ─── Modules the mobile app has screens for (shown on the dashboard / menu by role) ───
+  bool get canOpenLeads => canViewModule('leads');
+  bool get canOpenCustomers => canViewModule('customers');
+  bool get canOpenSales =>
+      canViewModule('invoices') || canViewModule('proforma_invoices') || canViewModule('quotations') || canViewModule('orders');
 
   /// Checks if the current role can add records in [module]
   bool canAdd(String module) {

@@ -1,11 +1,11 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/di/injection_container.dart';
-import '../../../../theme/app_colors.dart';
 import '../../../auth/domain/repositories/auth_repository.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../auth/presentation/bloc/auth_event.dart';
@@ -155,14 +155,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .from('company_settings')
             .update({
               'enabled_modules': modules,
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
             })
             .eq('id', existing['id']);
       } else {
         await Supabase.instance.client.from('company_settings').insert({
           'enabled_modules': modules,
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -196,7 +196,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             .from('customers')
             .update({
               'company': jsonStr,
-              'updated_at': DateTime.now().toIso8601String(),
+              'updated_at': DateTime.now().toUtc().toIso8601String(),
             })
             .eq('id', res['id']);
       } else {
@@ -209,8 +209,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           'status': 'Active',
           'country': 'India',
           'created_by': 'ISUN BEVERAGES',
-          'created_at': DateTime.now().toIso8601String(),
-          'updated_at': DateTime.now().toIso8601String(),
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
         });
       }
     } catch (_) {}
@@ -437,44 +437,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.tune_outlined, color: Colors.white),
-            tooltip: 'Customize Modules',
-            onPressed: _showCustomizeModulesBottomSheet,
-          ),
-          Stack(
-            children: [
-              IconButton(
-                icon: const Icon(Icons.notifications_outlined,
-                    color: Colors.white),
-                onPressed: () {},
-              ),
-              Positioned(
-                right: 8,
-                top: 8,
-                child: Container(
-                  padding: const EdgeInsets.all(4),
-                  decoration: const BoxDecoration(
-                    color: Colors.red,
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Text(
-                    '35',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
+          // changing which modules the whole company sees is an Admin job
+          if (RolePermissionService.instance.isAdmin)
+            IconButton(
+              icon: const Icon(Icons.tune_outlined, color: Colors.white),
+              tooltip: 'Customize Modules',
+              onPressed: _showCustomizeModulesBottomSheet,
+            ),
         ],
       ),
-      body: Center(
+      body: ListenableBuilder(
+        listenable: RolePermissionService.instance,
+        // content starts at the top (centred only horizontally on wide screens); full height so pull-to-refresh works anywhere
+        builder: (context, _) => Align(
+        alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 600),
+          constraints: const BoxConstraints(maxWidth: 600, minHeight: double.infinity),
           child: RefreshIndicator(
             onRefresh: _fetchModuleVisibility,
             child: SingleChildScrollView(
@@ -486,118 +464,55 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 _buildWelcomeBanner(context),
                 const SizedBox(height: 16),
 
-                // Summary cards
-                _buildSummaryCards(context),
-                const SizedBox(height: 20),
-
-                // GEO Section
-                _buildSection(
-                  context,
-                  title: 'GEO',
-                  items: [
-                    _DashboardItem(
-                      icon: Icons.people_outline,
-                      label: 'My Team',
-                      onTap: () {},
-                    ),
-                    _DashboardItem(
-                      icon: Icons.location_on_outlined,
-                      label: 'Visits',
-                      onTap: () {},
-                    ),
-                    _DashboardItem(
-                      icon: Icons.checklist_outlined,
-                      label: 'Tasks',
-                      onTap: () {},
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // CRM Section
-                if (_moduleVisibility['leads'] != false ||
-                    _moduleVisibility['customers'] != false ||
-                    _moduleVisibility['sales'] != false) ...[
-                  _buildSection(
-                    context,
-                    title: 'CRM',
-                    items: [
-                      if (_moduleVisibility['leads'] != false)
-                        _DashboardItem(
-                          icon: Icons.monetization_on_outlined,
-                          label: 'Leads',
-                          onTap: () => context.push('/leads'),
-                        ),
-                      if (_moduleVisibility['customers'] != false)
-                        _DashboardItem(
-                          icon: Icons.person_pin_outlined,
-                          label: 'Customers',
-                          onTap: () => context.push('/customers'),
-                        ),
-                      if (_moduleVisibility['sales'] != false)
-                        _DashboardItem(
-                          icon: Icons.attach_money_outlined,
-                          label: 'Sales',
-                          onTap: () => context.push('/sales'),
-                        ),
-                    ],
-                  ),
+                // Modules: only the ones the mobile app has screens for, shown when the company has the module on
+                // (web portal modules) AND the user's role has the right (Settings > Roles)
+                if (_crmItems(context).isNotEmpty) ...[
+                  _buildSection(context, title: 'CRM', items: _crmItems(context)),
                   const SizedBox(height: 12),
-                ],
-
-                // HRM Section
-                _buildSection(
-                  context,
-                  title: 'HRM',
-                  items: [
-                    _DashboardItem(
-                      icon: Icons.calendar_today_outlined,
-                      label: 'Attendance',
-                      onTap: () {},
-                    ),
-                    _DashboardItem(
-                      icon: Icons.event_busy_outlined,
-                      label: 'Leaves',
-                      onTap: () {},
-                    ),
-                    if (_moduleVisibility['expenses'] != false)
-                      _DashboardItem(
-                        icon: Icons.receipt_long_outlined,
-                        label: 'Expenses',
-                        onTap: () {},
-                      ),
-                    _DashboardItem(
-                      icon: Icons.payments_outlined,
-                      label: 'Payroll',
-                      onTap: () {},
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-
-                // Miscellaneous Section
-                _buildSection(
-                  context,
-                  title: 'Miscellaneous',
-                  items: [
-                    _DashboardItem(
-                      icon: Icons.inventory_2_outlined,
-                      label: 'Products',
-                      onTap: () {},
-                    ),
-                    _DashboardItem(
-                      icon: Icons.description_outlined,
-                      label: 'Orders',
-                      onTap: () {},
-                    ),
-                  ],
-                ),
+                ] else
+                  _noModules(),
                 const SizedBox(height: 32),
               ],
             ),
           ),
         ),
       ),
+      ),
+      ),
+    );
+  }
+
+  /// CRM tiles this user may open
+  List<_DashboardItem> _crmItems(BuildContext context) {
+    final perms = RolePermissionService.instance;
+    return [
+      if (_moduleVisibility['leads'] != false && perms.canOpenLeads)
+        _DashboardItem(icon: Icons.monetization_on_outlined, label: 'Leads', onTap: () => context.push('/leads')),
+      if (_moduleVisibility['customers'] != false && perms.canOpenCustomers)
+        _DashboardItem(icon: Icons.person_pin_outlined, label: 'Customers', onTap: () => context.push('/customers')),
+      if (_moduleVisibility['sales'] != false && perms.canOpenSales)
+        _DashboardItem(icon: Icons.attach_money_outlined, label: 'Sales', onTap: () => context.push('/sales')),
+    ];
+  }
+
+  Widget _noModules() {
+    return Container(
+      margin: const EdgeInsets.symmetric(horizontal: 16),
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(16)),
+      child: Row(
+        children: [
+          Icon(Icons.lock_outline, color: Colors.grey.shade500),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(
+              RolePermissionService.instance.isInitialized
+                  ? 'No modules are enabled for your role yet. Please contact your admin.'
+                  : 'Loading your modules...',
+              style: TextStyle(color: Colors.grey.shade700, fontSize: 14),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -625,13 +540,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: Row(
         children: [
           Expanded(
-            child: Text(
-              'Welcome MY TEAMS,',
-              style: TextStyle(
-                color: Colors.white,
-                fontSize: titleSize,
-                fontWeight: FontWeight.w600,
-              ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Welcome${RolePermissionService.instance.userName.isNotEmpty ? ', ${RolePermissionService.instance.userName}' : ''}',
+                  style: TextStyle(color: Colors.white, fontSize: titleSize, fontWeight: FontWeight.w600),
+                ),
+                if (RolePermissionService.instance.companyName.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    '${RolePermissionService.instance.companyName} \u00b7 ${RolePermissionService.instance.currentRole}',
+                    style: TextStyle(color: Colors.white.withValues(alpha: 0.85), fontSize: titleSize - 4),
+                  ),
+                ],
+              ],
             ),
           ),
           Container(
@@ -649,124 +572,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget _buildSummaryCards(BuildContext context) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final horizontalMargin = screenWidth < 360 ? 12.0 : 16.0;
-    final cardPadding = screenWidth < 360 ? 12.0 : 16.0;
-
-    return Container(
-      margin: EdgeInsets.symmetric(horizontal: horizontalMargin),
-      padding: EdgeInsets.all(cardPadding),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
-      child: Row(
-        children: [
-          _buildSummaryItem(
-              context, 'Attendance', Icons.check_box_outlined, '0', '/5'),
-          _buildDivider(),
-          _buildSummaryItem(
-              context, 'Visits', Icons.location_on_outlined, '0', '/0'),
-          _buildDivider(),
-          _buildSummaryItem(
-              context, 'Tasks', Icons.checklist, '0', '/0'),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSummaryItem(BuildContext context, String label,
-      IconData icon, String count, String total) {
-    final screenWidth = MediaQuery.of(context).size.width;
-    final isSmall = screenWidth < 360;
-    final indicatorSize = isSmall ? 52.0 : 60.0;
-    final labelSize = isSmall ? 11.5 : 13.0;
-
-    return Expanded(
-      child: Column(
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(
-                child: Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: labelSize,
-                    fontWeight: FontWeight.w600,
-                    color: const Color(0xFF333333),
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                  maxLines: 1,
-                ),
-              ),
-              const SizedBox(width: 4),
-              Icon(icon, size: isSmall ? 14 : 16, color: _kPrimaryBlue),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SizedBox(
-            width: indicatorSize,
-            height: indicatorSize,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                SizedBox(
-                  width: indicatorSize,
-                  height: indicatorSize,
-                  child: CircularProgressIndicator(
-                    value: 0,
-                    strokeWidth: isSmall ? 3.5 : 4,
-                    backgroundColor: Colors.grey[200],
-                    valueColor:
-                        const AlwaysStoppedAnimation<Color>(_kPrimaryBlue),
-                  ),
-                ),
-                Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      count,
-                      style: TextStyle(
-                        fontSize: isSmall ? 17 : 20,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF212121),
-                      ),
-                    ),
-                    Text(
-                      total,
-                      style: TextStyle(
-                        fontSize: isSmall ? 11 : 12,
-                        color: Colors.grey[500],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildDivider() {
-    return Container(
-      width: 1,
-      height: 70,
-      color: Colors.grey[200],
     );
   }
 
@@ -927,15 +732,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
-                const Text(
-                  'ISUN BEVERAGES LLP',
-                  style: TextStyle(
+                Text(
+                  RolePermissionService.instance.companyName.isNotEmpty ? RolePermissionService.instance.companyName : 'MY TEAMS',
+                  style: const TextStyle(
                     color: Colors.white,
                     fontSize: 18,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
                 const SizedBox(height: 4),
+                Text(
+                  [
+                    if (RolePermissionService.instance.userName.isNotEmpty) RolePermissionService.instance.userName,
+                    RolePermissionService.instance.currentRole,
+                  ].join(' \u00b7 '),
+                  style: TextStyle(color: Colors.white.withAlpha(230), fontSize: 14, fontWeight: FontWeight.w500),
+                ),
+                const SizedBox(height: 2),
                 Text(
                   userEmail,
                   style: TextStyle(
@@ -958,7 +771,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   isSelected: true,
                   onTap: () => Navigator.pop(context),
                 ),
-                if (_moduleVisibility['leads'] != false) ...[
+                if (_moduleVisibility['leads'] != false && RolePermissionService.instance.canOpenLeads) ...[
                   _buildDrawerTile(
                     icon: Icons.monetization_on_outlined,
                     title: 'Leads (CRM)',
@@ -967,6 +780,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context.push('/leads');
                     },
                   ),
+                  if (RolePermissionService.instance.canAddLead)
                   _buildDrawerTile(
                     icon: Icons.person_add_outlined,
                     title: 'Add Lead',
@@ -976,7 +790,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     },
                   ),
                 ],
-                if (_moduleVisibility['customers'] != false)
+                if (_moduleVisibility['customers'] != false && RolePermissionService.instance.canOpenCustomers)
                   _buildDrawerTile(
                     icon: Icons.person_pin_outlined,
                     title: 'Customers',
@@ -985,7 +799,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context.push('/customers');
                     },
                   ),
-                if (_moduleVisibility['sales'] != false)
+                if (_moduleVisibility['sales'] != false && RolePermissionService.instance.canOpenSales)
                   _buildDrawerTile(
                     icon: Icons.attach_money_outlined,
                     title: 'Sales',
@@ -994,21 +808,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context.push('/sales');
                     },
                   ),
-                _buildDrawerTile(
-                  icon: Icons.people_outline,
-                  title: 'My Team',
-                  onTap: () => Navigator.pop(context),
-                ),
-                _buildDrawerTile(
-                  icon: Icons.location_on_outlined,
-                  title: 'Visits',
-                  onTap: () => Navigator.pop(context),
-                ),
-                _buildDrawerTile(
-                  icon: Icons.calendar_today_outlined,
-                  title: 'Attendance',
-                  onTap: () => Navigator.pop(context),
-                ),
+                if (RolePermissionService.instance.isAdmin)
                 _buildDrawerTile(
                   icon: Icons.tune_outlined,
                   title: 'Customize Modules',
@@ -1021,8 +821,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
                   child: Divider(color: Color(0xFFEEEEEE), height: 1),
                 ),
-                if (user?.isGoogleAuth != true)
-                  _buildDrawerTile(
+                _buildDrawerTile(
                     icon: Icons.lock_reset_outlined,
                     title: 'Change Password',
                     onTap: () {
@@ -1099,76 +898,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  void _showLogoutDialog(BuildContext context) {
-    showDialog(
-      context: context,
-      builder: (dialogContext) {
-        return AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: const Row(
-            children: [
-              Icon(Icons.logout_rounded, color: Color(0xFFD32F2F)),
-              SizedBox(width: 10),
-              Text(
-                'Log Out',
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 18,
-                ),
-              ),
-            ],
-          ),
-          content: const Text(
-            'Are you sure you want to log out of your workspace?',
-            style: TextStyle(fontSize: 14, color: Color(0xFF616161)),
-          ),
-          actionsPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text(
-                'Cancel',
-                style: TextStyle(
-                  color: Color(0xFF757575),
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-            ElevatedButton(
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFD32F2F),
-                foregroundColor: Colors.white,
-                elevation: 0,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(8),
-                ),
-              ),
-              onPressed: () async {
-                Navigator.pop(dialogContext);
-                try {
-                  context.read<AuthBloc>().add(AuthSignOutRequested());
-                } catch (_) {
-                  await sl<AuthRepository>().signOut();
-                }
-                if (context.mounted) {
-                  context.go('/login');
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Logged out successfully'),
-                      backgroundColor: AppColors.secondary,
-                      behavior: SnackBarBehavior.floating,
-                    ),
-                  );
-                }
-              },
-              child: const Text('Log Out'),
-            ),
-          ],
-        );
-      },
+  Future<void> _showLogoutDialog(BuildContext context) async {
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Log Out',
+      message: 'Log out of MY TEAMS on this phone?',
+      confirmText: 'Log Out',
+      icon: Icons.logout_rounded,
+      destructive: true,
     );
+    if (!ok || !context.mounted) return;
+    context.read<AuthBloc>().add(AuthSignOutRequested());
+    context.go('/login');
   }
 }
 

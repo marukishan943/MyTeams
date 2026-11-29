@@ -1,4 +1,5 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../../../core/services/role_permission_service.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead_enums.dart';
 import '../../domain/entities/lead_stats.dart';
@@ -46,6 +47,12 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
 
   String? get _userId => supabaseClient.auth.currentUser?.id;
 
+  /// the signed-in person's full name (web portal writes the same into created_by_name / updated_by_name)
+  String get _me {
+    final n = RolePermissionService.instance.userName;
+    return n.isNotEmpty ? n : (supabaseClient.auth.currentUser?.email ?? '');
+  }
+
   // Supabase/PostgREST returns at most 1000 rows per request, so page through.
   static const int _pageSize = 1000;
   static const String _leadColumns =
@@ -59,10 +66,6 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
     for (var from = 0;; from += _pageSize) {
       var query = supabaseClient.from('leads').select(_leadColumns);
 
-      if (_userId != null) {
-        // If user is authenticated, query user's leads (or let RLS handle it)
-        query = query.or('user_id.eq.$_userId,user_id.is.null');
-      }
       if (stage != null) {
         query = query.eq('stage', stage.name);
       }
@@ -99,6 +102,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
     if (_userId != null) {
       json['user_id'] = _userId;
     }
+    json['created_by_name'] = _me;
     
     // Empty lead number -> the database trigger (trg_set_lead_number) assigns
     // the next sequential number, continuing from the migrated UpTeams IDs.
@@ -117,6 +121,9 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   @override
   Future<LeadModel> updateLead(LeadModel lead) async {
     final json = lead.toJson(includeId: false);
+    json['updated_by_name'] = _me;
+    // never change the lead's number from an edit
+    json.remove('lead_number');
     final response = await supabaseClient
         .from('leads')
         .update(json)
@@ -310,6 +317,8 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   @override
   Future<LeadOrderModel> addLeadOrder(LeadOrderModel order) async {
     final json = order.toJson(includeId: false);
+    json['order_number'] = '';
+    json.remove('id_prefix');
     final response = await supabaseClient
         .from('lead_orders')
         .insert(json)
@@ -321,6 +330,8 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   @override
   Future<LeadOrderModel> updateLeadOrder(LeadOrderModel order) async {
     final json = order.toJson(includeId: false);
+    // keep the number it was given
+    json.remove('order_number');
     final response = await supabaseClient
         .from('lead_orders')
         .update(json)
@@ -344,6 +355,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
         .insert(json)
         .select()
         .single();
+    await _syncPaidTotal(payment.orderId);
     return OrderPayment.fromJson(response);
   }
 
@@ -357,11 +369,30 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
         .eq('id', payment.id)
         .select()
         .single();
+    await _syncPaidTotal(payment.orderId);
     return OrderPayment.fromJson(response);
   }
 
   @override
   Future<void> deleteOrderPayment(String id) async {
+    final row = await supabaseClient.from('order_payments').select('order_id').eq('id', id).maybeSingle();
     await supabaseClient.from('order_payments').delete().eq('id', id);
+    final orderId = row?['order_id']?.toString() ?? '';
+    if (orderId.isNotEmpty) await _syncPaidTotal(orderId);
+  }
+
+  /// The invoice's paid amount = all its payments; status unpaid / partial / paid (as the web portal sets it).
+  Future<void> _syncPaidTotal(String orderId) async {
+    if (orderId.isEmpty) return;
+    final order = await supabaseClient.from('lead_orders').select('total_amount').eq('id', orderId).maybeSingle();
+    if (order == null) return;
+    final rows = await supabaseClient.from('order_payments').select('amount').eq('order_id', orderId) as List<dynamic>;
+    final paid = rows.fold<double>(0, (sum, r) => sum + (double.tryParse(r['amount']?.toString() ?? '') ?? 0));
+    final total = double.tryParse(order['total_amount']?.toString() ?? '') ?? 0;
+    await supabaseClient.from('lead_orders').update({
+      'payment_amount': paid,
+      'payment_status': paid <= 0 ? 'unpaid' : (paid >= total ? 'paid' : 'partial'),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }).eq('id', orderId);
   }
 }

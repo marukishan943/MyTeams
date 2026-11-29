@@ -2,11 +2,16 @@ import 'dart:convert';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../domain/entities/lead.dart';
+import '../../../../core/services/role_permission_service.dart';
 
 class WhatsAppTemplateHelper {
   static const String defaultLeadTemplate =
       'Hello {{name}}, following up on our recent discussion regarding your requirements with {{brand_name}}. Please let us know how we can assist you!';
-  static const String defaultBrandName = 'IV SQUARE STRUCTURE INDIA PVT LTD';
+  /// the signed-in user's company (from the account check), never a hard-coded company
+  static String get defaultBrandName {
+    final name = RolePermissionService.instance.companyName.trim();
+    return name.isNotEmpty ? name : 'our team';
+  }
 
   static String? _cachedTemplate;
   static DateTime? _lastFetchTime;

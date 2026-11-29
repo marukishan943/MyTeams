@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -707,46 +708,14 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
 
     try {
       final client = Supabase.instance.client;
-      final now = DateTime.now();
+      final isCustomer = _partyType == 'Customer';
 
-      // Generate a unique 4-digit sequential/random proforma invoice number
-      final orderNumber =
-          (100 + (now.millisecondsSinceEpoch % 900)).toString();
-
-      String leadIdToUse = '';
-
-      if (_partyType == 'Customer') {
-        final cust = _selectedCustomer!;
-        // Ensure a lead record exists with this name so foreign key constraint is satisfied
-        final existingLeads = await client
-            .from('leads')
-            .select('id')
-            .eq('name', cust.name)
-            .limit(1);
-
-        if ((existingLeads as List).isNotEmpty) {
-          leadIdToUse = existingLeads.first['id'].toString();
-        } else {
-          final insertedLead = await client.from('leads').insert({
-            'name': cust.name,
-            'company': cust.company,
-            'phone': cust.phone,
-            'email': cust.email,
-            'staff_name': _selectedStaff,
-            'city': cust.city,
-            'territory': cust.territory,
-            'stage': 'customer',
-            'status': 'active',
-          }).select('id').single();
-          leadIdToUse = insertedLead['id'].toString();
-        }
-      } else {
-        leadIdToUse = _selectedLead!.id;
-      }
-
+      // Same as the web portal: an invoice for a customer is linked to the customer itself (customer_id);
+      // an empty number lets the database give the next PFI- / INV- number of this company.
       final insertData = {
-        'lead_id': leadIdToUse,
-        'order_number': orderNumber,
+        'lead_id': isCustomer ? null : _selectedLead!.id,
+        'customer_id': isCustomer ? _selectedCustomer!.id : null,
+        'order_number': '',
         'staff_name': _selectedStaff,
         'date': _selectedDate.toIso8601String().split('T')[0],
         'due_date': _selectedDueDate?.toIso8601String().split('T')[0],
@@ -760,9 +729,11 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
         'total_amount': _calculatedTotal,
         'items': _items.map((i) => i.toJson()).toList(),
         'type': widget.isProforma ? 'proforma_invoice' : 'invoice',
+        'created_by_name': RolePermissionService.instance.userName,
       };
 
-      await client.from('lead_orders').insert(insertData);
+      final saved = await client.from('lead_orders').insert(insertData).select('id_prefix, order_number').single();
+      final orderNumber = '${saved['id_prefix'] ?? ''}${saved['order_number'] ?? ''}';
 
       if (mounted) {
         // Refresh Sales BLoC so the new Proforma Invoice is instantly displayed
@@ -771,7 +742,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-                'Proforma Invoice #$orderNumber created successfully!'),
+                '${widget.isProforma ? 'Proforma Invoice' : 'Invoice'} $orderNumber created successfully!'),
             backgroundColor: const Color(0xFF2E7D32),
             behavior: SnackBarBehavior.floating,
           ),

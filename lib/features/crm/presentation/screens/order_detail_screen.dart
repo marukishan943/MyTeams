@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead.dart';
@@ -734,40 +735,23 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     }
   }
 
-  void _showDeleteDialog() {
+  Future<void> _showDeleteDialog() async {
     final itemTypeTitle = _isProforma
         ? 'Proforma Invoice'
         : (_isInvoice ? 'Invoice' : 'Order');
 
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text('Delete $itemTypeTitle'),
-        content: Text(
-            'Are you sure you want to delete $itemTypeTitle #${_currentOrder.orderNumber}?'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              context.read<LeadDetailBloc>().add(
-                    DeleteOrderEvent(_currentOrder.id, widget.lead.id),
-                  );
-              Navigator.pop(context); // return to sales tab
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+    final bloc = context.read<LeadDetailBloc>();
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Delete $itemTypeTitle',
+      message: 'Delete $itemTypeTitle #${_currentOrder.orderNumber}? This cannot be undone.',
+      confirmText: 'Delete',
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
     );
+    if (!ok || !mounted) return;
+    bloc.add(DeleteOrderEvent(_currentOrder.id, widget.lead.id));
+    Navigator.pop(context); // return to sales tab
   }
 
   void _navigateToAddPayment() async {
@@ -811,43 +795,24 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     }
   }
 
-  void _showDeletePaymentDialog(OrderPayment payment) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Payment'),
-        content: Text(
-            'Are you sure you want to delete payment of ₹${payment.amount.toStringAsFixed(0)}?'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              context.read<LeadDetailBloc>().add(
-                    DeletePaymentEvent(payment.id, widget.lead.id),
-                  );
-              setState(() {
-                final updatedPayments = _currentOrder.payments
-                    .where((p) => p.id != payment.id)
-                    .toList();
-                _currentOrder = _currentOrder.copyWith(payments: updatedPayments);
-                _selectedPaymentIndex = null;
-              });
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+  Future<void> _showDeletePaymentDialog(OrderPayment payment) async {
+    final bloc = context.read<LeadDetailBloc>();
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Delete Payment',
+      message: 'Delete the payment of \u20b9${payment.amount.toStringAsFixed(0)}? The invoice will show it as unpaid again.',
+      confirmText: 'Delete',
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
     );
+    if (!ok || !mounted) return;
+    bloc.add(DeletePaymentEvent(payment.id, widget.lead.id));
+    setState(() {
+      _currentOrder = _currentOrder.copyWith(payments: _currentOrder.payments.where((p) => p.id != payment.id).toList());
+      _selectedPaymentIndex = null;
+    });
   }
+
   void _handleConvert({required bool toInvoice}) async {
     final title = toInvoice ? 'Convert to Invoice' : 'Convert to Order';
     final String content;
@@ -861,27 +826,12 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
       content = 'Are you sure you want to convert this document?';
     }
 
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: Text(title),
-        content: Text(content),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _kPrimaryBlue,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Convert'),
-          ),
-        ],
-      ),
+    final confirm = await AppDialogs.confirm(
+      context,
+      title: title,
+      message: content,
+      confirmText: 'Convert',
+      icon: Icons.swap_horiz_rounded,
     );
 
     if (confirm == true && mounted) {

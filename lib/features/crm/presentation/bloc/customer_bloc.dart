@@ -113,7 +113,7 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
         filteredCustomers: customers,
       ));
     } catch (e) {
-      emit(CustomerError(e.toString()));
+      emit(CustomerError(e.toString().replaceFirst('Exception: ', '')));
     }
   }
 
@@ -203,7 +203,7 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
 
       emit(CustomerOperationSuccess('Customer added successfully', customer: created));
     } catch (e) {
-      emit(CustomerError(e.toString()));
+      emit(CustomerError(e.toString().replaceFirst('Exception: ', '')));
     }
   }
 
@@ -231,7 +231,7 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
       }
       emit(CustomerOperationSuccess('Customer updated successfully', customer: updated));
     } catch (e) {
-      emit(CustomerError(e.toString()));
+      emit(CustomerError(e.toString().replaceFirst('Exception: ', '')));
     }
   }
 
@@ -259,7 +259,7 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
       }
       emit(const CustomerOperationSuccess('Customer deleted successfully'));
     } catch (e) {
-      emit(CustomerError(e.toString()));
+      emit(CustomerError(e.toString().replaceFirst('Exception: ', '')));
     }
   }
 
@@ -290,7 +290,7 @@ class CustomerBloc extends Bloc<CustomerEvent, CustomerState> {
         ));
       }
     } catch (e) {
-      emit(CustomerError(e.toString()));
+      emit(CustomerError(e.toString().replaceFirst('Exception: ', '')));
     }
   }
 }

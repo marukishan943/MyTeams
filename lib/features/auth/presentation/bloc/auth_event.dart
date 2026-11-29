@@ -32,17 +32,6 @@ class AuthSignInRequested extends AuthEvent {
   List<Object?> get props => [email, password];
 }
 
-/// Request signup with email and password.
-class AuthSignUpRequested extends AuthEvent {
-  final String email;
-  final String password;
-
-  const AuthSignUpRequested({required this.email, required this.password});
-
-  @override
-  List<Object?> get props => [email, password];
-}
-
 /// Request signout.
 class AuthSignOutRequested extends AuthEvent {}
 
@@ -76,9 +65,6 @@ class AuthPasswordResetSubmitted extends AuthEvent {
   @override
   List<Object?> get props => [newPassword];
 }
-
-/// Request Google OAuth sign in.
-class AuthGoogleSignInRequested extends AuthEvent {}
 
 /// Request password change while logged in.
 class AuthChangePasswordRequested extends AuthEvent {

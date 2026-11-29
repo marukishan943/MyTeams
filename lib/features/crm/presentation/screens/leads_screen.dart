@@ -144,7 +144,7 @@ class _LeadsScreenState extends State<LeadsScreen>
           );
         },
       ),
-      floatingActionButton: (_tabController.index == 0 && RolePermissionService.instance.canAddLead)
+      floatingActionButton: RolePermissionService.instance.canAddLead
           ? FloatingActionButton(
               onPressed: () async {
                 final leadBloc = context.read<LeadBloc>();
@@ -182,7 +182,7 @@ class _LeadsScreenState extends State<LeadsScreen>
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
-              'THIS MONTH',
+              'ALL LEADS',
               style: TextStyle(
                 fontSize: isSmall ? 12 : 13,
                 fontWeight: FontWeight.w700,
@@ -239,6 +239,19 @@ class _LeadsScreenState extends State<LeadsScreen>
             children: [
               Expanded(
                 child: _buildStatCard(
+                  label: 'Sample Sent',
+                  count: stats.sampleSentCount,
+                  countColor: const Color(0xFF7C3AED),
+                  bgColor: const Color(0xFFF5F3FF),
+                  borderColor: const Color(0xFFDDD6FE),
+                  icon: Icons.inventory_2_outlined,
+                  screenWidth: screenWidth,
+                  onTap: () => _tabController.animateTo(1),
+                ),
+              ),
+              SizedBox(width: cardSpacing),
+              Expanded(
+                child: _buildStatCard(
                   label: 'Disqualified',
                   count: stats.disqualifiedCount,
                   countColor: const Color(0xFFDC2626),
@@ -262,20 +275,18 @@ class _LeadsScreenState extends State<LeadsScreen>
                   onTap: () => _tabController.animateTo(2),
                 ),
               ),
-              SizedBox(width: cardSpacing),
-              Expanded(
-                child: _buildStatCard(
-                  label: 'Total Leads',
-                  count: stats.total,
-                  countColor: const Color(0xFF475569),
-                  bgColor: const Color(0xFFF8FAFC),
-                  borderColor: const Color(0xFFCBD5E1),
-                  icon: Icons.people_alt_outlined,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(1),
-                ),
-              ),
             ],
+          ),
+          SizedBox(height: cardSpacing),
+          _buildStatCard(
+            label: 'Total Leads',
+            count: stats.total,
+            countColor: const Color(0xFF475569),
+            bgColor: const Color(0xFFF8FAFC),
+            borderColor: const Color(0xFFCBD5E1),
+            icon: Icons.people_alt_outlined,
+            screenWidth: screenWidth,
+            onTap: () => _tabController.animateTo(1),
           ),
         ],
       ),

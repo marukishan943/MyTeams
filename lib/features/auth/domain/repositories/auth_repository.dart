@@ -2,17 +2,16 @@ import '../entities/app_user.dart';
 
 /// Contract defining the authentication business logic interface.
 abstract class AuthRepository {
-  /// Sign up a new user using email and password.
-  Future<AppUser> signUpWithEmail({
-    required String email,
-    required String password,
-  });
-
   /// Sign in an existing user using email and password.
   Future<AppUser> signInWithEmail({
     required String email,
     required String password,
   });
+
+  /// Checks the signed-in account may use the app (same check as the web portal: an active team member of an
+  /// active, paid-up company). Signs out and throws a readable message when it may not.
+  /// Returns the company name, or null when the check could not be made (e.g. no internet).
+  Future<String?> verifyAccess();
 
   /// Sign out the current user.
   Future<void> signOut();
@@ -32,9 +31,6 @@ abstract class AuthRepository {
   Future<void> resetPassword({
     required String newPassword,
   });
-
-  /// Sign in using Google OAuth / Id Token.
-  Future<void> signInWithGoogle();
 
   /// Change current user password (re-authenticates with currentPassword).
   Future<void> changePassword({

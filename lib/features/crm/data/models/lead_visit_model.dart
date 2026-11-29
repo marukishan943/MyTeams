@@ -44,13 +44,13 @@ class LeadVisitModel extends LeadVisit {
       staffName: json['staff_name']?.toString() ?? '',
       purpose: purpose,
       date: json['date'] != null
-          ? DateTime.tryParse(json['date'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['date'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       startTime: json['start_time'] != null
-          ? DateTime.tryParse(json['start_time'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['start_time'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       endTime: json['end_time'] != null
-          ? DateTime.tryParse(json['end_time'].toString())
+          ? DateTime.tryParse(json['end_time'].toString())?.toLocal()
           : null,
       subject: json['subject']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
@@ -59,7 +59,7 @@ class LeadVisitModel extends LeadVisit {
               .toList() ??
           const [],
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
     );
   }
@@ -69,13 +69,13 @@ class LeadVisitModel extends LeadVisit {
       'lead_id': leadId,
       'staff_name': staffName,
       'purpose': purpose.name,
-      'date': date.toIso8601String(),
-      'start_time': startTime.toIso8601String(),
-      'end_time': endTime?.toIso8601String(),
+      'date': date.toUtc().toIso8601String(),
+      'start_time': startTime.toUtc().toIso8601String(),
+      'end_time': endTime?.toUtc().toIso8601String(),
       'subject': subject,
       'description': description,
       'images': images,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
     if (includeId && id.isNotEmpty) {
       map['id'] = id;

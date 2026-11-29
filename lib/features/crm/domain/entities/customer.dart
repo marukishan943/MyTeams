@@ -42,7 +42,7 @@ class Customer extends Equatable {
     this.pincode = '',
     this.country = 'India',
     this.visitImages = const [],
-    this.createdBy = 'ISUN BEVERAGES',
+    this.createdBy = '',
     required this.createdAt,
     required this.updatedAt,
   });

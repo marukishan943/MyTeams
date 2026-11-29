@@ -54,16 +54,16 @@ class LeadTaskModel extends LeadTask {
       staffName: json['staff_name']?.toString() ?? '',
       type: type,
       startDate: json['start_date'] != null
-          ? DateTime.tryParse(json['start_date'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['start_date'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       endDate: json['end_date'] != null
-          ? DateTime.tryParse(json['end_date'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['end_date'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       startTime: json['start_time'] != null
-          ? DateTime.tryParse(json['start_time'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['start_time'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       endTime: json['end_time'] != null
-          ? DateTime.tryParse(json['end_time'].toString())
+          ? DateTime.tryParse(json['end_time'].toString())?.toLocal()
           : null,
       subject: json['subject']?.toString() ?? '',
       description: json['description']?.toString() ?? '',
@@ -82,7 +82,7 @@ class LeadTaskModel extends LeadTask {
           const [],
       parentId: json['parent_id']?.toString(),
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
     );
   }
@@ -92,17 +92,17 @@ class LeadTaskModel extends LeadTask {
       'lead_id': leadId,
       'staff_name': staffName,
       'type': type.name,
-      'start_date': startDate.toIso8601String(),
-      'end_date': endDate.toIso8601String(),
-      'start_time': startTime.toIso8601String(),
-      'end_time': endTime?.toIso8601String(),
+      'start_date': startDate.toUtc().toIso8601String(),
+      'end_date': endDate.toUtc().toIso8601String(),
+      'start_time': startTime.toUtc().toIso8601String(),
+      'end_time': endTime?.toUtc().toIso8601String(),
       'subject': subject,
       'description': description,
       'priority': priority,
       'checklist': checklist,
       'notes': notes,
       'parent_id': parentId,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
     if (includeId && id.isNotEmpty) {
       map['id'] = id;

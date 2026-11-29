@@ -1,5 +1,6 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
+import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -1736,71 +1737,31 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
         );
   }
 
-  void _showDeleteDialog(BuildContext context, Lead lead) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Delete Lead'),
-        content: Text(
-            'Are you sure you want to delete "${lead.name}"? This action cannot be undone.'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              context
-                  .read<LeadDetailBloc>()
-                  .add(DeleteLeadDetailEvent(lead.id));
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: Colors.red,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
+  Future<void> _showDeleteDialog(BuildContext context, Lead lead) async {
+    final bloc = context.read<LeadDetailBloc>();
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Delete Lead',
+      message: 'Delete "${lead.name}"? This cannot be undone.',
+      confirmText: 'Delete',
+      icon: Icons.delete_outline_rounded,
+      destructive: true,
     );
+    if (ok) bloc.add(DeleteLeadDetailEvent(lead.id));
   }
 
-
-
-  void _showConvertToCustomerDialog(BuildContext context, Lead lead) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Convert to Customer'),
-        content: Text(
-            'Convert "${lead.name}" to a customer? This will mark the lead as converted.'),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            onPressed: () {
-              Navigator.pop(ctx);
-              context.read<LeadDetailBloc>().add(
-                    UpdateLeadStageEvent(
-                      lead.id,
-                      {'stage': LeadStage.converted, 'isClosed': true},
-                    ),
-                  );
-            },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: _kPrimaryBlue,
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Convert'),
-          ),
-        ],
-      ),
+  Future<void> _showConvertToCustomerDialog(BuildContext context, Lead lead) async {
+    final bloc = context.read<LeadDetailBloc>();
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Convert to Customer',
+      message: 'Convert "${lead.name}" to a customer? The lead will be marked as converted.',
+      confirmText: 'Convert',
+      icon: Icons.person_add_alt_1_outlined,
     );
+    if (ok) {
+      bloc.add(UpdateLeadStageEvent(lead.id, {'stage': LeadStage.converted, 'isClosed': true}));
+    }
   }
 
   void _showShareOptions(BuildContext context, Lead lead) {

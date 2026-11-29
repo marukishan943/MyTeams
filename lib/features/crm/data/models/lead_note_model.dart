@@ -23,7 +23,7 @@ class LeadNoteModel extends LeadNote {
       leadId: json['lead_id']?.toString() ?? '',
       content: json['content']?.toString() ?? '',
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
     );
   }
@@ -32,7 +32,7 @@ class LeadNoteModel extends LeadNote {
     final map = <String, dynamic>{
       'lead_id': leadId,
       'content': content,
-      'created_at': createdAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
     };
     if (includeId && id.isNotEmpty) {
       map['id'] = id;

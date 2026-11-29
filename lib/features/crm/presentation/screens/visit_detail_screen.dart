@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
@@ -122,30 +123,20 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.cancel_outlined, color: Colors.white),
-            onPressed: () {
-              showDialog(
-                context: context,
-                builder: (BuildContext dialogContext) => AlertDialog(
-                  title: const Text('Cancel Visit'),
-                  content: const Text('Are you sure you want to cancel (delete) this visit?'),
-                  actions: [
-                    TextButton(
-                      child: const Text('No'),
-                      onPressed: () => Navigator.pop(dialogContext),
-                    ),
-                    TextButton(
-                      child: const Text('Yes', style: TextStyle(color: Colors.red)),
-                      onPressed: () {
-                        Navigator.pop(dialogContext); // Close dialog
-                        context.read<LeadDetailBloc>().add(
-                              DeleteVisitEvent(_currentVisit.id, widget.lead.id),
-                            );
-                        Navigator.pop(context); // Go back to lead detail
-                      },
-                    ),
-                  ],
-                ),
+            onPressed: () async {
+              final bloc = context.read<LeadDetailBloc>();
+              final ok = await AppDialogs.confirm(
+                context,
+                title: 'Cancel Visit',
+                message: 'Cancel this visit? It will be deleted.',
+                confirmText: 'Cancel Visit',
+                cancelText: 'Keep',
+                icon: Icons.event_busy_outlined,
+                destructive: true,
               );
+              if (!ok || !context.mounted) return;
+              bloc.add(DeleteVisitEvent(_currentVisit.id, widget.lead.id));
+              Navigator.pop(context); // back to the lead
             },
           ),
           IconButton(

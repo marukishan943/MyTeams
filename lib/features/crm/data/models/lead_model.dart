@@ -94,7 +94,7 @@ class LeadModel extends Lead {
       pincode: json['pincode']?.toString() ?? '',
       country: json['country']?.toString() ?? 'India',
       date: json['date'] != null
-          ? DateTime.tryParse(json['date'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['date'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       source: source,
       stage: stage,
@@ -108,10 +108,10 @@ class LeadModel extends Lead {
           const [],
       isClosed: json['is_closed'] as bool? ?? false,
       createdAt: json['created_at'] != null
-          ? DateTime.tryParse(json['created_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       updatedAt: json['updated_at'] != null
-          ? DateTime.tryParse(json['updated_at'].toString()) ?? DateTime.now()
+          ? DateTime.tryParse(json['updated_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
     );
   }
@@ -132,7 +132,7 @@ class LeadModel extends Lead {
       'state': state,
       'pincode': pincode,
       'country': country,
-      'date': date.toIso8601String(),
+      'date': date.toUtc().toIso8601String(),
       'source': source.name,
       'stage': stage.name,
       'rating': rating,
@@ -141,7 +141,7 @@ class LeadModel extends Lead {
       'note': note,
       'visit_images': visitImages,
       'is_closed': isClosed,
-      'updated_at': DateTime.now().toIso8601String(),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
     };
     if (includeId && id.isNotEmpty) {
       map['id'] = id;
