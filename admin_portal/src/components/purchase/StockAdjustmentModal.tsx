@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Trash2, User } from 'lucide-react';
-import type { Customer, InventoryItem, Lead, StockAdjustment, StockAdjustmentItem, StockAdjustmentType } from '../../types/crm';
+import type { Customer, InventoryItem, Lead, StockAdjustment, StockAdjustmentItem, StockAdjustmentType, Warehouse, WarehouseStockMap } from '../../types/crm';
 import { purchaseService, adjLabel } from '../../services/purchaseService';
 import { confirmDialog } from '../common/confirmDialog';
 import { ADJ_META, Dialog, SearchPicker, btnPrimary, btnSecondary, inputCls, labelCls, today } from './purchaseUi';
@@ -20,14 +20,22 @@ export const StockAdjustmentModal: React.FC<{
   currentUserName: string;
   onClose: () => void;
   onSaved: () => void;
-}> = ({ entry, defaultType = 'sample', inventory, customers, leads, staffList, currentUserName, onClose, onSaved }) => {
+  /** flag `multi_warehouse`: asks which warehouse the stock is added to / taken from */
+  warehouses?: Warehouse[];
+  /** flag `multi_warehouse`: stock of each product in each warehouse, so the figures shown follow the chosen warehouse */
+  warehouseStock?: WarehouseStockMap;
+}> = ({ entry, defaultType = 'sample', inventory, customers, leads, staffList, currentUserName, onClose, onSaved, warehouses, warehouseStock }) => {
+  const [warehouseId, setWarehouseId] = useState(entry?.warehouse_id || warehouses?.find((w) => w.is_default)?.id || warehouses?.[0]?.id || '');
   const [type, setType] = useState<StockAdjustmentType>(entry?.type || defaultType);
   const [date, setDate] = useState(entry?.date || today());
   const [items, setItems] = useState<StockAdjustmentItem[]>(() => (entry?.items?.length ? entry.items.map((i) => ({ ...i })) : [blank(0)]));
-  const [contactKind, setContactKind] = useState<'customer' | 'lead' | 'other'>(
-    entry?.contact_kind === 'customer' || entry?.contact_kind === 'lead' ? entry.contact_kind : entry?.given_to ? 'other' : 'customer'
+  // one list holds customers and leads: the value is "customer:<id>" or "lead:<id>"
+  const [contactKind, setContactKind] = useState<'pick' | 'other'>(
+    entry?.contact_kind === 'customer' || entry?.contact_kind === 'lead' ? 'pick' : entry?.given_to ? 'other' : 'pick'
   );
-  const [contactId, setContactId] = useState(entry?.contact_id || '');
+  const [contactRef, setContactRef] = useState(
+    (entry?.contact_kind === 'customer' || entry?.contact_kind === 'lead') && entry.contact_id ? `${entry.contact_kind}:${entry.contact_id}` : ''
+  );
   const [givenTo, setGivenTo] = useState(entry?.given_to || '');
   const [note, setNote] = useState(entry?.note || '');
   const [staff, setStaff] = useState(entry?.staff_name || currentUserName || staffList[0] || '');
@@ -35,15 +43,17 @@ export const StockAdjustmentModal: React.FC<{
   const [err, setErr] = useState('');
 
   const tracked = useMemo(() => inventory.filter((p) => p.track_stock !== false).sort((a, b) => a.name.localeCompare(b.name)), [inventory]);
+  // customers and leads together in one searchable list, each marked "Customer" or "Lead"
   const contactOptions = useMemo(() => {
-    const list = contactKind === 'lead' ? leads : customers;
-    return list.map((c) => ({
-      id: c.id,
+    const one = (kind: 'customer' | 'lead', c: Customer | Lead) => ({
+      id: `${kind}:${c.id}`,
       title: c.company && c.company !== c.name ? `${c.name} (${c.company})` : c.name,
       subtitle: [c.phone, c.city].filter(Boolean).join(' • '),
       search: `${(c as Lead).lead_number || ''} ${(c as Customer).customer_number || ''}`,
-    }));
-  }, [contactKind, customers, leads]);
+      badge: kind === 'lead' ? 'Lead' : 'Customer',
+    });
+    return [...customers.map((c) => one('customer', c)), ...leads.map((l) => one('lead', l))];
+  }, [customers, leads]);
 
   const setItem = (idx: number, patch: Partial<StockAdjustmentItem>) => setItems((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
   const pickProduct = (idx: number, id: string) => {
@@ -52,11 +62,20 @@ export const StockAdjustmentModal: React.FC<{
   };
 
   /** stock after saving this entry (the old version of this entry is taken back first) */
+  const defaultWh = warehouses?.find((w) => w.is_default)?.id || '';
+  /** stock now: the company total, or (with warehouses) what is in the chosen warehouse */
+  const stockNow = (productId: string) => {
+    const p = inventory.find((x) => x.id === productId);
+    if (!p) return 0;
+    return warehouses && warehouseStock ? warehouseStock[productId]?.[warehouseId] || 0 : Number(p.quantity || 0);
+  };
   const stockAfter = (productId: string) => {
     const p = inventory.find((x) => x.id === productId);
     if (!p) return 0;
-    let q = Number(p.quantity || 0);
-    if (entry) entry.items.filter((i) => i.product_id === productId).forEach((i) => (q -= effect(entry.type, Number(i.quantity))));
+    let q = stockNow(productId);
+    // the old version of this entry only counts if it was in the chosen warehouse
+    const sameWh = !warehouses || (entry?.warehouse_id || defaultWh) === warehouseId;
+    if (entry && sameWh) entry.items.filter((i) => i.product_id === productId).forEach((i) => (q -= effect(entry.type, Number(i.quantity))));
     items.filter((i) => i.product_id === productId).forEach((i) => (q += effect(type, Number(i.quantity) || 0)));
     return q;
   };
@@ -67,7 +86,7 @@ export const StockAdjustmentModal: React.FC<{
     if (!valid.length) return setErr('Add at least one product.');
     if (valid.some((i) => !Number(i.quantity))) return setErr('Enter a quantity on every line.');
     if (type !== 'correction' && valid.some((i) => Number(i.quantity) < 0)) return setErr('Quantity must be more than 0.');
-    if (type === 'sample' && contactKind !== 'other' && !contactId) return setErr('Select who the sample was given to.');
+    if (type === 'sample' && contactKind !== 'other' && !contactRef) return setErr('Select who the sample was given to.');
     if (type === 'sample' && contactKind === 'other' && !givenTo.trim()) return setErr('Enter who the sample was given to.');
 
     const below = [...new Set(valid.map((i) => i.product_id || ''))].filter((id) => id && stockAfter(id) < 0);
@@ -77,10 +96,11 @@ export const StockAdjustmentModal: React.FC<{
     }
 
     let contactName = '';
+    const [refKind, refId] = contactRef.split(':') as ['customer' | 'lead' | '', string];
     if (type === 'sample') {
       if (contactKind === 'other') contactName = givenTo.trim();
       else {
-        const c = (contactKind === 'lead' ? leads : customers).find((x) => x.id === contactId);
+        const c = (refKind === 'lead' ? leads : customers).find((x) => x.id === refId);
         contactName = c ? c.company || c.name : '';
       }
     }
@@ -91,12 +111,13 @@ export const StockAdjustmentModal: React.FC<{
           type,
           date,
           items: valid.map((i) => ({ ...i, quantity: Number(i.quantity) })),
-          contact_kind: type === 'sample' && contactKind !== 'other' ? contactKind : null,
-          contact_id: type === 'sample' && contactKind !== 'other' ? contactId : null,
+          contact_kind: type === 'sample' && contactKind !== 'other' && refKind ? refKind : null,
+          contact_id: type === 'sample' && contactKind !== 'other' && refKind ? refId : null,
           given_to: type === 'sample' ? contactName : null,
           note,
           staff_name: staff,
           created_by_name: currentUserName,
+          ...(warehouses ? { warehouse_id: warehouseId || null } : {}),
         },
         entry?.id
       );
@@ -154,6 +175,21 @@ export const StockAdjustmentModal: React.FC<{
         </div>
       </div>
 
+      {warehouses && (
+        <div className="mt-3 max-w-xs">
+          <label className={labelCls}>{type === 'opening' ? 'Stock added in warehouse *' : type === 'correction' ? 'Warehouse *' : 'Stock taken from warehouse *'}</label>
+          <select className={inputCls} value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+            {warehouses
+              .filter((w) => w.is_active || w.id === warehouseId)
+              .map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
+
       {type === 'sample' && (
         <div className="mt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -163,20 +199,19 @@ export const StockAdjustmentModal: React.FC<{
               value={contactKind}
               onChange={(e) => {
                 setContactKind(e.target.value as typeof contactKind);
-                setContactId('');
+                setContactRef('');
               }}
             >
-              <option value="customer">Customer</option>
-              <option value="lead">Lead</option>
+              <option value="pick">Customer or Lead</option>
               <option value="other">Other (type name)</option>
             </select>
           </div>
           <div className="sm:col-span-2">
-            <label className={labelCls}>{contactKind === 'other' ? 'Name *' : contactKind === 'lead' ? 'Lead *' : 'Customer *'}</label>
+            <label className={labelCls}>{contactKind === 'other' ? 'Name *' : 'Customer / Lead *'}</label>
             {contactKind === 'other' ? (
               <input className={inputCls} value={givenTo} onChange={(e) => setGivenTo(e.target.value)} placeholder="Person or company name" />
             ) : (
-              <SearchPicker options={contactOptions} value={contactId} onChange={setContactId} icon={User} />
+              <SearchPicker options={contactOptions} value={contactRef} onChange={setContactRef} icon={User} placeholder="Search customer or lead…" />
             )}
           </div>
         </div>
@@ -205,7 +240,7 @@ export const StockAdjustmentModal: React.FC<{
                       <option value="">Please Select</option>
                       {tracked.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} (stock {Number(p.quantity || 0).toLocaleString('en-IN')})
+                          {p.name} (stock {stockNow(p.id).toLocaleString('en-IN')})
                         </option>
                       ))}
                     </select>

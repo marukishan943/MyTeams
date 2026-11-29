@@ -1,7 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { Building2, Mail, Globe, Tag, FileText, User as UserIcon, Plus, Minus } from 'lucide-react';
 import { Modal } from '../common/Modal';
-import type { CrmConfig, Customer } from '../../types/crm';
+import type { CrmConfig, Customer, ExtraContact } from '../../types/crm';
+import { PhoneWithCode, CountrySelect } from '../common/PhoneWithCode';
+import { dialOfCountry, joinPhone, splitPhone } from '../../lib/countries';
+import { phoneKey } from '../../lib/phoneKey';
+import { ExtraContactsEditor } from '../common/ExtraContactsEditor';
+import { customerExtras, hasExtras, normaliseExtras } from '../../lib/extraContacts';
+import { describeOwner, type PhoneExclude, type PhoneOwner } from '../../services/phoneService';
 
 interface CustomerFormModalProps {
   isOpen: boolean;
@@ -12,6 +18,14 @@ interface CustomerFormModalProps {
   config: CrmConfig;
   /** Existing customer numbers, used to suggest the next ID and block duplicates (UpTeams behaviour) */
   existingNumbers: string[];
+  /** company setting "Optional Phone": phone is not compulsory (default off = compulsory, as before) */
+  phoneOptional?: boolean;
+  /** flag `phone_country_code`: country-code dropdown + country dropdown with codes (default off) */
+  phoneCountryCode?: boolean;
+  /** refuses a number another lead / customer already has: returns that record, or null when the number is free */
+  checkPhone?: (phone: string, exclude: PhoneExclude) => Promise<PhoneOwner | null>;
+  /** flag `extra_contacts`: "Add more contact number / email" under Phone and Email (optional) */
+  extraContacts?: boolean;
 }
 
 const COUNTRIES = [
@@ -65,6 +79,10 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   staffList,
   config,
   existingNumbers,
+  phoneOptional = false,
+  phoneCountryCode = false,
+  checkPhone,
+  extraContacts = false,
 }) => {
   const categories = [...config.customerCategories].sort((a, b) => a.order_no - b.order_no).map((c) => c.name);
   const defaultCategory = config.customerCategories.find((c) => c.is_default)?.name || categories[0] || 'New';
@@ -97,18 +115,31 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const [showAddress, setShowAddress] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [dial, setDial] = useState('91');
+  const [extraPhones, setExtraPhones] = useState<ExtraContact[]>([]);
+  const [extraEmails, setExtraEmails] = useState<ExtraContact[]>([]);
 
   useEffect(() => {
     if (!isOpen) return;
+    const ex = customerExtras(initialData);
+    setExtraPhones(ex.phones);
+    setExtraEmails(ex.emails);
+    let base: Partial<Customer>;
     if (initialData) {
       // Older records keep the whole address in `address`; show it in Street so nothing is lost
       const street = initialData.street || (!initialData.area ? initialData.address || '' : '');
-      setFormData({ ...initialData, street });
+      base = { ...initialData, street };
       setShowAddress(true);
     } else {
-      setFormData(blank());
+      base = blank();
       setShowAddress(false);
     }
+    if (phoneCountryCode) {
+      const sp = splitPhone(base.phone, dialOfCountry(base.country) || '91');
+      base.phone = sp.number;
+      setDial(sp.dial);
+    }
+    setFormData(base);
     setApplyFormatting(true);
     setError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -119,7 +150,8 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const id = String(formData.customer_number || '').trim();
-    const phone = applyFormatting ? formatPhone(formData.phone || '') : (formData.phone || '').trim();
+    const number = applyFormatting ? formatPhone(formData.phone || '') : (formData.phone || '').trim();
+    const phone = phoneCountryCode ? joinPhone(dial, number) : number;
 
     if (!id) return setError('ID is required.');
     if (existingNumbers.some((n) => n === id && n !== initialData?.customer_number)) {
@@ -127,19 +159,27 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
     }
     if (!formData.name?.trim()) return setError('Name is required.');
     if (!formData.staff_name) return setError('Staff is required.');
-    if (!phone) return setError('Phone is required.');
+    if (!phone && !phoneOptional) return setError('Phone is required.');
     if (!formData.category) return setError('Category is required.');
 
     setIsSubmitting(true);
     setError('');
     try {
+      // one mobile number = one lead / customer (an old record keeps its number; only a new or changed number is checked)
+      if (checkPhone && phone && (!initialData || phoneKey(phone) !== phoneKey(initialData.phone))) {
+        const owner = await checkPhone(phone, { customerId: initialData?.id });
+        if (owner) throw new Error(`This mobile number is already used by ${describeOwner(owner)}. One number can have only one lead / customer.`);
+      }
       const address = [formData.street, formData.area].map((x) => (x || '').trim()).filter(Boolean).join(', ');
+      const extras = normaliseExtras({ phones: extraPhones, emails: extraEmails });
       await onSubmit({
         ...formData,
         customer_number: id,
         name: formData.name.trim(),
         phone,
         address,
+        // extra numbers / emails are optional; empty rows are dropped (only sent when the company uses them)
+        ...(extraContacts ? { extra_contacts: hasExtras(extras) ? extras : null } : {}),
       });
       onClose();
     } catch (err: unknown) {
@@ -199,21 +239,31 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
 
             <div className="lg:col-span-5">
               <div className="flex items-center justify-between mb-1">
-                <label className="text-xs font-semibold text-gray-600">Phone<Req /></label>
+                <label className="text-xs font-semibold text-gray-600">Phone{!phoneOptional && <Req />}</label>
                 <label className="flex items-center gap-1 text-[11px] text-gray-600 cursor-pointer" title="Keep digits only and remove +91 / leading 0">
                   <input type="checkbox" checked={applyFormatting} onChange={(e) => setApplyFormatting(e.target.checked)} />
                   Apply Formatting
                 </label>
               </div>
-              <Addon prefix="+91">
-                <input type="tel" value={formData.phone || ''} onChange={(e) => set({ phone: e.target.value })} className={addonInput} />
-              </Addon>
+              {phoneCountryCode ? (
+                <PhoneWithCode dial={dial} number={formData.phone || ''} onChange={(d, n) => { setDial(d); set({ phone: n }); }} inputClassName={addonInput} />
+              ) : (
+                <Addon prefix="+91">
+                  <input type="tel" value={formData.phone || ''} onChange={(e) => set({ phone: e.target.value })} className={addonInput} />
+                </Addon>
+              )}
+              {extraContacts && (
+                <div className="mt-1.5"><ExtraContactsEditor kind="phone" items={extraPhones} onChange={setExtraPhones} /></div>
+              )}
             </div>
             <div className="lg:col-span-4">
               <label className={labelCls}>Email</label>
               <Addon prefix={<Mail className="w-3.5 h-3.5" />}>
                 <input type="email" value={formData.email || ''} onChange={(e) => set({ email: e.target.value })} className={addonInput} />
               </Addon>
+              {extraContacts && (
+                <div className="mt-1.5"><ExtraContactsEditor kind="email" items={extraEmails} onChange={setExtraEmails} /></div>
+              )}
             </div>
             <div className="lg:col-span-3">
               <label className={labelCls}>Website</label>
@@ -285,13 +335,25 @@ export const CustomerFormModal: React.FC<CustomerFormModalProps> = ({
               </div>
               <div>
                 <label className={labelCls}>Country</label>
-                <select value={formData.country || ''} onChange={(e) => set({ country: e.target.value })} className={`${inputCls} cursor-pointer`}>
-                  <option value="">Please Select</option>
-                  {COUNTRIES.map((c) => (
-                    <option key={c} value={c}>{c}</option>
-                  ))}
-                  {formData.country && !COUNTRIES.includes(formData.country) && <option value={formData.country}>{formData.country}</option>}
-                </select>
+                {phoneCountryCode ? (
+                  <CountrySelect
+                    value={formData.country || ''}
+                    onChange={(name) => {
+                      set({ country: name });
+                      const d = dialOfCountry(name);
+                      if (d) setDial(d);
+                    }}
+                    className={`${inputCls} cursor-pointer`}
+                  />
+                ) : (
+                  <select value={formData.country || ''} onChange={(e) => set({ country: e.target.value })} className={`${inputCls} cursor-pointer`}>
+                    <option value="">Please Select</option>
+                    {COUNTRIES.map((c) => (
+                      <option key={c} value={c}>{c}</option>
+                    ))}
+                    {formData.country && !COUNTRIES.includes(formData.country) && <option value={formData.country}>{formData.country}</option>}
+                  </select>
+                )}
               </div>
             </div>
           )}

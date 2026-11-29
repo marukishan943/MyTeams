@@ -126,6 +126,8 @@ export const purchaseService = {
       note: b.note?.trim() || null,
       staff_name: b.staff_name || null,
       updated_at: now(),
+      // only sent by companies with multiple warehouses (flag `multi_warehouse`)
+      ...(b.warehouse_id !== undefined ? { warehouse_id: b.warehouse_id || null } : {}),
     };
     const q = id
       ? supabase.from('purchase_bills').update(row).eq('id', id).select().single()
@@ -215,6 +217,7 @@ export const purchaseService = {
       photo_url: a.photo_url || null,
       staff_name: a.staff_name || null,
       updated_at: now(),
+      ...(a.warehouse_id !== undefined ? { warehouse_id: a.warehouse_id || null } : {}),
     };
     const { error } = id
       ? await supabase.from('stock_adjustments').update(row).eq('id', id)

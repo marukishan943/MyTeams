@@ -43,6 +43,39 @@ export interface Lead {
   updated_at?: string;
 }
 
+/** A follow-up / task assigned to a staff member, optionally about a lead or a customer (flag `task_manager`). */
+export interface CrmTask {
+  id: string;
+  lead_id?: string | null;
+  customer_id?: string | null;
+  title: string;
+  type: 'call' | 'whatsapp' | 'meeting' | 'visit' | 'other';
+  priority: 'low' | 'medium' | 'high';
+  /** staff full name, same value leads.staff_name uses */
+  assigned_to: string;
+  assigned_by: string;
+  due_at: string;
+  /** cancelled = an automatic follow-up replaced because the lead moved to another stage (kept as history) */
+  status: 'pending' | 'done' | 'cancelled';
+  completed_at?: string | null;
+  completed_by?: string | null;
+  /** automatic follow-up (flag `auto_followups`): stage it was made for, step number, steps in that cycle, cycle number */
+  auto_stage?: string | null;
+  auto_step?: number | null;
+  auto_total?: number | null;
+  auto_cycle?: number | null;
+  /** notes added on the task (also written when it is completed / rescheduled) */
+  notes?: TaskNote[];
+  created_at: string;
+}
+
+export interface TaskNote {
+  text: string;
+  by: string;
+  at: string;
+  kind: 'note' | 'complete' | 'reschedule';
+}
+
 export interface LeadNote {
   id: string;
   lead_id: string;
@@ -172,8 +205,21 @@ export interface CrmConfig {
   customerCategories: CustomerCategoryConfig[];
 }
 
+/** An additional phone number or email of a lead / customer (flag `extra_contacts`); the main Phone / Email stay as they are. */
+export interface ExtraContact {
+  value: string;
+  /** optional, e.g. Office / Owner / Accounts */
+  label?: string;
+}
+export interface ExtraContacts {
+  phones: ExtraContact[];
+  emails: ExtraContact[];
+}
+
 export interface Customer {
   id: string;
+  /** additional phone numbers / emails (flag `extra_contacts`) */
+  extra_contacts?: ExtraContacts | null;
   customer_number: string;
   name: string;
   company?: string;
@@ -249,6 +295,8 @@ export interface SalesOrder {
   custom_fields?: Record<string, string>;
   /** Dispatch tracking of an invoice (null / missing = not tracked, e.g. old invoices) */
   dispatch?: DispatchInfo | null;
+  /** warehouse the invoice is dispatched from (flag `multi_warehouse`); empty = the company's default warehouse */
+  warehouse_id?: string | null;
   items: OrderItem[];
   created_at: string;
   updated_at?: string;
@@ -264,6 +312,11 @@ export interface DispatchInfo {
   done_by?: string;
   tracking_no?: string;
   courier?: string;
+  /** flag `dispatch_notify`: invoice number typed in the dispatch form, told to the customer in the courier message */
+  invoice_no?: string;
+  /** flag `dispatch_notify`: when the courier details were sent to the customer (WhatsApp) and by whom */
+  customer_notified_at?: string;
+  customer_notified_by?: string;
   note?: string | null;
   date?: string;
 }
@@ -389,6 +442,8 @@ export interface PurchaseBill {
   note?: string;
   staff_name?: string;
   created_by_name?: string;
+  /** warehouse the stock comes into (flag `multi_warehouse`); empty = the default warehouse */
+  warehouse_id?: string | null;
   created_at: string;
   updated_at?: string;
 }
@@ -432,14 +487,51 @@ export interface StockAdjustment {
   photo_url?: string | null;
   staff_name?: string | null;
   created_by_name?: string | null;
+  /** warehouse the stock is added to / taken from (flag `multi_warehouse`); empty = the default warehouse */
+  warehouse_id?: string | null;
   created_at: string;
   updated_at?: string;
 }
 
+/** flag `multi_warehouse`: a place stock is kept. Stock of documents without a warehouse counts in the default one. */
+export interface Warehouse {
+  id: string;
+  name: string;
+  is_default: boolean;
+  is_active: boolean;
+  note?: string | null;
+  created_at: string;
+}
+
+export interface StockTransferItem {
+  id: string;
+  product_id?: string;
+  product: string;
+  unit?: string;
+  quantity: number;
+}
+
+export interface StockTransfer {
+  id: string;
+  transfer_number: number;
+  date: string;
+  from_warehouse_id: string;
+  to_warehouse_id: string;
+  items: StockTransferItem[];
+  note?: string | null;
+  staff_name?: string | null;
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+/** product id -> warehouse id -> quantity (documents without a warehouse are already counted in the default one) */
+export type WarehouseStockMap = Record<string, Record<string, number>>;
+
 export interface LedgerRow {
   product_id: string;
   date: string;
-  doc_type: 'invoice' | 'purchase' | StockAdjustmentType;
+  doc_type: 'invoice' | 'purchase' | 'transfer_in' | 'transfer_out' | StockAdjustmentType;
+  warehouse_id?: string | null;
   doc_id: string;
   doc_label: string;
   party: string;
@@ -708,6 +800,8 @@ export interface MessageTemplate {
   content: string;
   is_default: boolean;
   updated_at?: string;
+  /** staff who created it (only set from the Templates module, flag `templates_module`); empty = company template */
+  created_by?: string;
 }
 
 
@@ -754,7 +848,33 @@ export interface RolePermissions {
   purchases?: RoleModulePermission;
   /** Dispatch department: sees invoices sent to dispatch and adds the courier / tracking details */
   dispatch?: boolean;
+  /**
+   * Templates module in the sidebar (only used when the company's `templates_module` flag is on).
+   * add = create templates; edit / delete = own templates only (Admin always everything).
+   */
+  templates?: RoleModulePermission;
+  /**
+   * Warehouses (Purchase → Warehouses; only used when the company's `multi_warehouse` flag is on):
+   * enabled = open the tab, add = new warehouse / stock transfer, edit = rename / edit transfer, delete.
+   * Admin always has everything.
+   */
+  warehouses?: RoleModulePermission;
+  /**
+   * Dashboard sections this role sees (only used when the company's `dashboard_roles` flag is on).
+   * A section set to false is hidden; missing = shown, so roles saved earlier see the same dashboard.
+   */
+  dashboard?: Partial<Record<DashboardSectionKey, boolean>>;
 }
+
+export type DashboardSectionKey =
+  | 'actions'
+  | 'dispatch'
+  | 'performance'
+  | 'kpiLeads'
+  | 'kpiCustomers'
+  | 'kpiInvoiced'
+  | 'kpiOrders'
+  | 'stock';
 
 export interface AppRole {
   id: string;

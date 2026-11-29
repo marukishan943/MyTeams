@@ -31,3 +31,52 @@
 ::-webkit-scrollbar-thumb:hover {
   background: #a8a8a8;
 }
+
+/* ---------------------------------------------------------------------------
+   Per-company brand theme (GENERAL hook, off by default).
+   Applies ONLY while <html data-brand="custom"> is set (see lib/applyBrandTheme.ts,
+   driven by company_settings.theme). Without that attribute nothing here matches,
+   so every company without a theme keeps the original indigo colours.
+   Maps the indigo utility classes used across the app onto CSS variables.
+   --------------------------------------------------------------------------- */
+html[data-brand] [class~="accent-[#1a237e]"] { accent-color: var(--brand-dark); }
+html[data-brand] [class~="accent-[#3949ab]"] { accent-color: var(--brand); }
+html[data-brand] [class~="bg-[#1a237e]"] { background-color: var(--brand-dark); }
+html[data-brand] [class~="bg-[#1a237e]/10"] { background-color: color-mix(in srgb, var(--brand-dark) 10%, transparent); }
+html[data-brand] [class~="bg-[#1a237e]/15"] { background-color: color-mix(in srgb, var(--brand-dark) 15%, transparent); }
+html[data-brand] [class~="bg-[#1a237e]/20"] { background-color: color-mix(in srgb, var(--brand-dark) 20%, transparent); }
+html[data-brand] [class~="bg-[#283593]"] { background-color: var(--brand-dark-hover); }
+html[data-brand] [class~="bg-[#3949ab]"] { background-color: var(--brand); }
+html[data-brand] [class~="bg-[#3949ab]/10"] { background-color: color-mix(in srgb, var(--brand) 10%, transparent); }
+html[data-brand] [class~="bg-[#3949ab]/15"] { background-color: color-mix(in srgb, var(--brand) 15%, transparent); }
+html[data-brand] [class~="bg-[#3949ab]/25"] { background-color: color-mix(in srgb, var(--brand) 25%, transparent); }
+html[data-brand] [class~="border-[#1a237e]"] { border-color: var(--brand-dark); }
+html[data-brand] [class~="border-[#3949ab]"] { border-color: var(--brand); }
+html[data-brand] [class~="focus:border-[#1a237e]"]:focus { border-color: var(--brand-dark); }
+html[data-brand] [class~="focus:border-[#3949ab]"]:focus { border-color: var(--brand); }
+html[data-brand] [class~="focus:ring-[#1a237e]"]:focus { --tw-ring-color: var(--brand-dark); }
+html[data-brand] [class~="focus:ring-[#3949ab]"]:focus { --tw-ring-color: var(--brand); }
+html[data-brand] [class~="focus:ring-[#3949ab]/20"]:focus { --tw-ring-color: color-mix(in srgb, var(--brand) 20%, transparent); }
+html[data-brand] [class~="focus-within:border-[#1a237e]"]:focus-within { border-color: var(--brand-dark); }
+html[data-brand] [class~="focus-within:border-[#3949ab]"]:focus-within { border-color: var(--brand); }
+html[data-brand] [class~="focus-within:ring-[#3949ab]"]:focus-within { --tw-ring-color: var(--brand); }
+html[data-brand] [class~="from-[#1a237e]"] { --tw-gradient-from: var(--brand-dark); }
+html[data-brand] .group:hover [class~="group-hover:bg-[#3949ab]"] { background-color: var(--brand); }
+html[data-brand] [class~="hover:bg-[#1a237e]"]:hover { background-color: var(--brand-dark); }
+html[data-brand] [class~="hover:bg-[#1a237e]/10"]:hover { background-color: color-mix(in srgb, var(--brand-dark) 10%, transparent); }
+html[data-brand] [class~="hover:bg-[#283593]"]:hover { background-color: var(--brand-dark-hover); }
+html[data-brand] [class~="hover:bg-[#303f9f]"]:hover { background-color: var(--brand-hover); }
+html[data-brand] [class~="hover:bg-[#3949ab]/10"]:hover { background-color: color-mix(in srgb, var(--brand) 10%, transparent); }
+html[data-brand] [class~="hover:border-[#1a237e]/50"]:hover { border-color: color-mix(in srgb, var(--brand-dark) 50%, transparent); }
+html[data-brand] [class~="hover:border-[#3949ab]"]:hover { border-color: var(--brand); }
+html[data-brand] [class~="hover:border-[#3949ab]/40"]:hover { border-color: color-mix(in srgb, var(--brand) 40%, transparent); }
+html[data-brand] [class~="hover:text-[#1a237e]"]:hover { color: var(--brand-dark); }
+html[data-brand] [class~="hover:text-[#283593]"]:hover { color: var(--brand-dark-hover); }
+html[data-brand] [class~="hover:text-[#3949ab]"]:hover { color: var(--brand); }
+html[data-brand] [class~="ring-[#1a237e]"] { --tw-ring-color: var(--brand-dark); }
+html[data-brand] [class~="text-[#1a237e]"] { color: var(--brand-dark); }
+html[data-brand] [class~="text-[#283593]"] { color: var(--brand-dark-hover); }
+html[data-brand] [class~="text-[#3949ab]"] { color: var(--brand); }
+html[data-brand] [class~="to-[#3949ab]"] { --tw-gradient-to: var(--brand); }
+
+

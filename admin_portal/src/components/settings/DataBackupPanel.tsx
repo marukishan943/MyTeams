@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, CheckCircle, Database, DownloadCloud, FileArchive, Loader2, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle, Database, DownloadCloud, FileArchive, FileSpreadsheet, Loader2, ShieldCheck } from 'lucide-react';
 import { backupService, type BackupProgress, type BackupResult } from '../../services/backupService';
 import { useAuth } from '../../context/AuthContext';
 
@@ -35,12 +35,12 @@ export const DataBackupPanel: React.FC = () => {
     return () => window.removeEventListener('beforeunload', h);
   }, [running]);
 
-  const start = async () => {
+  const start = async (mode: 'full' | 'excel' = 'full') => {
     setRunning(true);
     setError('');
     setResult(null);
     try {
-      const r = await backupService.createBackup(userName, setProgress);
+      const r = mode === 'excel' ? await backupService.createExcelExport(userName, setProgress) : await backupService.createBackup(userName, setProgress);
       setResult(r);
       setLast(backupService.lastBackup());
     } catch (e) {
@@ -92,12 +92,21 @@ export const DataBackupPanel: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-3">
           <button
-            onClick={start}
+            onClick={() => start('full')}
             disabled={running || !!infoErr}
             className="flex items-center gap-2 px-5 py-2.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded-lg text-sm font-bold shadow-xs cursor-pointer disabled:opacity-60"
           >
             {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <DownloadCloud className="w-4 h-4" />}
             {running ? 'Creating backup…' : 'Download Full Backup (ZIP)'}
+          </button>
+          <button
+            onClick={() => start('excel')}
+            disabled={running}
+            title="Leads, Customers, Proforma Invoices, Invoices, Payments, Products & Stock, Purchase, Expenses, Tasks and Users as separate Excel files: quick, without the uploaded files"
+            className="flex items-center gap-2 px-5 py-2.5 bg-white border border-[#1a237e] text-[#1a237e] hover:bg-blue-50 rounded-lg text-sm font-bold shadow-xs cursor-pointer disabled:opacity-60"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            Download Excel Files (ZIP)
           </button>
           <span className="text-gray-500 flex items-center gap-1">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> Only Admins can see this page. Keep the page open until the download starts.
@@ -129,6 +138,7 @@ export const DataBackupPanel: React.FC = () => {
             </div>
             <div className="text-gray-700">
               {result.tables} tables · {result.rows.toLocaleString('en-IN')} rows · {result.files} files
+              {result.excelFiles ? ` · ${result.excelFiles} Excel files` : ''}
             </div>
             {result.errors.length > 0 && (
               <ul className="list-disc pl-5 text-amber-800">
@@ -146,13 +156,21 @@ export const DataBackupPanel: React.FC = () => {
             <FileArchive className="w-4 h-4 text-[#1a237e]" /> Inside the ZIP
           </div>
           <div>
-            <b>data/MyTeams_All_Data.xlsx</b>: every table as a sheet, to open in Excel.
+            <b>excel/</b>: a separate, readable Excel file for each area (names instead of codes): <b>Leads</b>, <b>Customers</b>,{' '}
+            <b>Proforma Invoices</b>, <b>Invoices</b> (with items), <b>Payments</b>, <b>Products &amp; Stock</b>, <b>Purchase</b>, <b>Expenses</b>,{' '}
+            <b>Tasks</b> and <b>Users</b>.
+          </div>
+          <div>
+            <b>data/MyTeams_All_Data.xlsx</b>: every table as a sheet (raw data), to open in Excel.
           </div>
           <div>
             <b>data/json/</b>: an exact copy of every row, used to restore data.
           </div>
           <div>
             <b>files/</b>: all uploaded files. <b>manifest.json</b>: row count of each table.
+          </div>
+          <div>
+            <b>Download Excel Files (ZIP)</b>: only the Excel files above in a small ZIP, quick and without the uploaded files.
           </div>
           <div className="text-amber-700 font-semibold pt-1">Tip: download a backup every week and keep it on Google Drive or a pen drive.</div>
         </div>

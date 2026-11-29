@@ -1,7 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { Star } from 'lucide-react';
 import { Modal } from '../common/Modal';
-import type { CrmConfig, Lead } from '../../types/crm';
+import type { CrmConfig, ExtraContact, Lead } from '../../types/crm';
+import { PhoneWithCode, CountrySelect } from '../common/PhoneWithCode';
+import { phoneKey } from '../../lib/phoneKey';
+import { ExtraContactsEditor } from '../common/ExtraContactsEditor';
+import { hasExtras, leadExtras, normaliseExtras } from '../../lib/extraContacts';
+import { describeOwner, type PhoneExclude, type PhoneOwner } from '../../services/phoneService';
+import { dialOfCountry, joinPhone, splitPhone } from '../../lib/countries';
+import {
+  LEAD_ATTACHMENT_MAX_BYTES,
+  getLeadAttachment,
+  openLeadAttachment,
+  removeLeadAttachment,
+  uploadLeadAttachment,
+} from '../../lib/leadAttachment';
 
 interface LeadFormModalProps {
   isOpen: boolean;
@@ -10,6 +23,17 @@ interface LeadFormModalProps {
   initialData?: Lead | null;
   staffList: string[];
   config: CrmConfig;
+  /** company setting "Optional Phone": phone is not compulsory (default off = compulsory, as before) */
+  phoneOptional?: boolean;
+  /** flag `phone_country_code`: country-code dropdown + country dropdown (default off) */
+  phoneCountryCode?: boolean;
+  /** flag `lead_attachment`: one file up to 1 MB per lead (default off) */
+  attachmentEnabled?: boolean;
+  companyId?: string;
+  /** refuses a number another lead / customer already has: returns that record, or null when the number is free */
+  checkPhone?: (phone: string, exclude: PhoneExclude) => Promise<PhoneOwner | null>;
+  /** flag `extra_contacts`: "Add more contact number / email" under Phone and Email (optional) */
+  extraContacts?: boolean;
 }
 
 const toDateInput = (iso?: string) => {
@@ -61,6 +85,12 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
   initialData,
   staffList,
   config,
+  phoneOptional = false,
+  phoneCountryCode = false,
+  attachmentEnabled = false,
+  companyId,
+  checkPhone,
+  extraContacts = false,
 }) => {
   const defaultStage =
     config.stages.find((s) => s.is_default && s.status === 'open')?.key || config.stages[0]?.key || 'newLead';
@@ -94,9 +124,25 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
   const [formData, setFormData] = useState<Partial<Lead>>(blank());
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState('');
+  const [dial, setDial] = useState('91');
+  const [newFile, setNewFile] = useState<File | null>(null);
+  const [removeFile, setRemoveFile] = useState(false);
+  const [extraPhones, setExtraPhones] = useState<ExtraContact[]>([]);
+  const [extraEmails, setExtraEmails] = useState<ExtraContact[]>([]);
 
   useEffect(() => {
-    setFormData(initialData ? { ...initialData, address: combinedAddress(initialData) } : blank());
+    const ex = leadExtras(initialData);
+    setExtraPhones(ex.phones);
+    setExtraEmails(ex.emails);
+    const base = initialData ? { ...initialData, address: combinedAddress(initialData) } : blank();
+    if (phoneCountryCode) {
+      const sp = splitPhone(base.phone, dialOfCountry(base.country) || '91');
+      base.phone = sp.number;
+      setDial(sp.dial);
+    }
+    setFormData(base);
+    setNewFile(null);
+    setRemoveFile(false);
     setError('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialData, isOpen]);
@@ -113,27 +159,51 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
       setError('Contact Name or Company is required.');
       return;
     }
-    if (!formData.phone?.trim()) {
+    if (!phoneOptional && !formData.phone?.trim()) {
       setError('Phone number is required.');
       return;
     }
     setIsSubmitting(true);
     setError('');
     try {
+      // one mobile number = one lead / customer (an old record keeps its number; only a new or changed number is checked)
+      const wantedPhone = phoneCountryCode ? joinPhone(dial, formData.phone || '') : (formData.phone || '');
+      if (checkPhone && wantedPhone.trim() && (!initialData || phoneKey(wantedPhone) !== phoneKey(initialData.phone))) {
+        const owner = await checkPhone(wantedPhone, { leadId: initialData?.id, customerId: initialData?.customer_id });
+        if (owner) throw new Error(`This mobile number is already used by ${describeOwner(owner)}. One number can have only one lead / customer.`);
+      }
       const address = formData.address?.trim() || '';
+      const custom: Record<string, unknown> = { ...(formData.custom_fields || {}), note: formData.note || '' };
+      if (extraContacts) {
+        // extra numbers / emails are optional; empty rows are dropped
+        const extras = normaliseExtras({ phones: extraPhones, emails: extraEmails });
+        if (hasExtras(extras)) custom.extra_contacts = extras;
+        else delete custom.extra_contacts;
+      }
+      const oldAttachment = getLeadAttachment(custom);
+      if (attachmentEnabled) {
+        if (newFile) {
+          if (!companyId) throw new Error('Company not loaded yet, please try again.');
+          custom.attachment = await uploadLeadAttachment(companyId, newFile);
+        } else if (removeFile) {
+          delete custom.attachment;
+        }
+      }
       const payload: Partial<Lead> = {
         ...formData,
+        phone: phoneCountryCode ? joinPhone(dial, formData.phone || '') : formData.phone,
         name: formData.name?.trim() || formData.company?.trim(),
         address,
         // Lead detail view and list read street/area, so keep them in sync with the single address box
         street: address,
         area: '',
-        custom_fields: {
-          ...(formData.custom_fields || {}),
-          note: formData.note || '',
-        },
+        custom_fields: custom as Lead['custom_fields'],
       };
       await onSubmit(payload);
+      // the old file is no longer referenced once the lead is saved with a new one / without one
+      if (attachmentEnabled && oldAttachment && (newFile || removeFile)) {
+        removeLeadAttachment(oldAttachment.path).catch(() => undefined);
+      }
       onClose();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save lead.');
@@ -273,6 +343,43 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
               <input type="text" value={formData.note || ''} onChange={(e) => set({ note: e.target.value })} className={inputCls} placeholder="e.g. REI EXPO" />
             </Field>
 
+            {attachmentEnabled && (
+              <Field label="Attachment (max 1 MB)" className="sm:col-span-2 lg:col-span-4">
+                {(() => {
+                  const current = removeFile ? null : getLeadAttachment(formData.custom_fields);
+                  return (
+                    <div className="space-y-1.5">
+                      {current && !newFile && (
+                        <div className="flex items-center gap-3 text-xs">
+                          <button type="button" onClick={() => openLeadAttachment(current.path).catch((e) => setError(e.message))} className="text-[#1a237e] underline cursor-pointer">
+                            {current.name}
+                          </button>
+                          <span className="text-gray-400">{(current.size / 1024).toFixed(0)} KB</span>
+                          <button type="button" onClick={() => setRemoveFile(true)} className="text-rose-600 cursor-pointer">Remove</button>
+                        </div>
+                      )}
+                      <input
+                        type="file"
+                        key={`${isOpen}-${removeFile}-${newFile ? 'x' : 'o'}`}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          if (f && f.size > LEAD_ATTACHMENT_MAX_BYTES) {
+                            setError('Attachment must be 1 MB or smaller.');
+                            e.target.value = '';
+                            return;
+                          }
+                          setError('');
+                          setNewFile(f);
+                        }}
+                        className="block text-xs text-gray-600 file:mr-3 file:h-8 file:px-3 file:rounded-lg file:border file:border-gray-300 file:bg-white file:text-xs file:font-semibold file:cursor-pointer"
+                      />
+                      {current && <p className="text-[11px] text-gray-400">Choosing a new file replaces the current one.</p>}
+                    </div>
+                  );
+                })()}
+              </Field>
+            )}
+
             {(formData.visit_images || []).length > 0 && (
               <Field label="Image" className="sm:col-span-2 lg:col-span-4">
                 <div className="flex flex-wrap gap-2">
@@ -296,11 +403,21 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
             <Field label="Company">
               <input type="text" value={formData.company || ''} onChange={(e) => set({ company: e.target.value })} className={inputCls} placeholder="e.g. Patel Trading Co." />
             </Field>
-            <Field label={<>Phone<Required /></>}>
-              <input type="text" value={formData.phone || ''} onChange={(e) => set({ phone: e.target.value })} className={inputCls} placeholder="9876543210" />
+            <Field label={<>Phone{!phoneOptional && <Required />}</>}>
+              {phoneCountryCode ? (
+                <PhoneWithCode dial={dial} number={formData.phone || ''} onChange={(d, n) => { setDial(d); set({ phone: n }); }} />
+              ) : (
+                <input type="text" value={formData.phone || ''} onChange={(e) => set({ phone: e.target.value })} className={inputCls} placeholder="9876543210" />
+              )}
+              {extraContacts && (
+                <div className="mt-1.5"><ExtraContactsEditor kind="phone" items={extraPhones} onChange={setExtraPhones} /></div>
+              )}
             </Field>
             <Field label="Email">
               <input type="email" value={formData.email || ''} onChange={(e) => set({ email: e.target.value })} className={inputCls} placeholder="name@example.com" />
+              {extraContacts && (
+                <div className="mt-1.5"><ExtraContactsEditor kind="email" items={extraEmails} onChange={setExtraEmails} /></div>
+              )}
             </Field>
 
             <Field label="Website">
@@ -341,7 +458,19 @@ export const LeadFormModal: React.FC<LeadFormModalProps> = ({
               <input type="text" value={formData.pincode || ''} onChange={(e) => set({ pincode: e.target.value })} className={inputCls} />
             </Field>
             <Field label="Country">
-              <input type="text" value={formData.country || ''} onChange={(e) => set({ country: e.target.value })} className={inputCls} />
+              {phoneCountryCode ? (
+                <CountrySelect
+                  value={formData.country || ''}
+                  onChange={(name) => {
+                    set({ country: name });
+                    const d = dialOfCountry(name);
+                    if (d) setDial(d);
+                  }}
+                  className={`${inputCls} cursor-pointer`}
+                />
+              ) : (
+                <input type="text" value={formData.country || ''} onChange={(e) => set({ country: e.target.value })} className={inputCls} />
+              )}
             </Field>
           </div>
         </Section>

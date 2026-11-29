@@ -3,6 +3,9 @@ import * as XLSX from 'xlsx';
 import { Download, Upload } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import type { CrmConfig, Lead } from '../../types/crm';
+import { COUNTRY_LIST, dialOfCountry } from '../../lib/countries';
+import { phoneKey } from '../../lib/phoneKey';
+import { describeOwner, type PhoneOwner } from '../../services/phoneService';
 
 interface ImportLeadsModalProps {
   isOpen: boolean;
@@ -10,6 +13,13 @@ interface ImportLeadsModalProps {
   config: CrmConfig;
   staffList: string[];
   onImport: (rows: Partial<Lead>[]) => Promise<number>;
+  /**
+   * flag `phone_country_code`: the sample file follows the Add Lead form (Country Code, Phone, Country, custom fields…),
+   * Country Code + Phone are saved as "+<code> <number>" and custom-field columns are imported. Off = unchanged.
+   */
+  leadFormFormat?: boolean;
+  /** which of these numbers (phone keys) already belong to a lead / customer; rows with such a number are skipped */
+  checkNumbers?: (keys: string[]) => Promise<Map<string, PhoneOwner>>;
 }
 
 // Header aliases (case/space-insensitive) -> lead column
@@ -26,7 +36,10 @@ const HEADER_MAP: Record<string, keyof Lead> = {
   source: 'source', stage: 'stage', status: 'stage',
   staff: 'staff_name', assignedstaff: 'staff_name', staffname: 'staff_name',
   value: 'value', rating: 'rating', date: 'date', campaign: 'campaign',
+  gstno: 'gst', zippincode: 'pincode', locationlatlong: 'lat_long',
 };
+
+const norm = (h: string) => h.toLowerCase().replace(/[^a-z]/g, '');
 
 const SAMPLE_HEADERS = ['ID', 'Date', 'Name', 'Company', 'Phone', 'Email', 'Title', 'Note', 'Source', 'Stage', 'Staff', 'Value', 'Street', 'Area', 'City', 'State', 'Pincode', 'Country'];
 
@@ -44,7 +57,7 @@ function parseDate(v: unknown): string | undefined {
   return isNaN(d.getTime()) ? undefined : d.toISOString();
 }
 
-export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onClose, config, staffList, onImport }) => {
+export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onClose, config, staffList, onImport, leadFormFormat = false, checkNumbers }) => {
   const [rows, setRows] = useState<Partial<Lead>[]>([]);
   const [fileName, setFileName] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
@@ -71,10 +84,24 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
     const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(sheet, { defval: '' });
     const errs: string[] = [];
     const parsed: Partial<Lead>[] = [];
+    // Add Lead form custom fields: a column named like the field's label fills that field
+    const customByHeader = new Map(leadCustomFields.map((f) => [norm(f.label), f.field_key]));
     raw.forEach((r, idx) => {
       const lead: Record<string, unknown> = {};
+      const custom: Record<string, unknown> = {};
+      let dialRaw = '';
       for (const [header, value] of Object.entries(r)) {
-        const col = HEADER_MAP[header.toLowerCase().replace(/[^a-z]/g, '')];
+        const h = norm(header);
+        if (leadFormFormat && (h === 'countrycode' || h === 'dialcode')) {
+          dialRaw = String(value ?? '').replace(/\D/g, '');
+          continue;
+        }
+        const customKey = leadFormFormat ? customByHeader.get(h) : undefined;
+        if (customKey) {
+          if (value !== '') custom[customKey] = typeof value === 'string' ? value.trim() : value;
+          continue;
+        }
+        const col = HEADER_MAP[h];
         if (col && value !== '') lead[col] = typeof value === 'string' ? value.trim() : value;
       }
       if (!lead.name && !lead.company) {
@@ -83,6 +110,14 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       }
       if (!lead.name) lead.name = lead.company;
       if (lead.phone != null) lead.phone = String(lead.phone);
+      if (leadFormFormat && lead.phone) {
+        // saved as "+<country code> <number>", like the Add Lead form
+        const number = String(lead.phone).trim();
+        if (!number.startsWith('+')) {
+          const dial = dialRaw || dialOfCountry(String(lead.country || '')) || '';
+          if (dial) lead.phone = `+${dial} ${number}`;
+        }
+      }
       if (lead.lead_number != null) lead.lead_number = String(lead.lead_number);
       if (lead.stage) {
         const k = matchKey(String(lead.stage), config.stages);
@@ -101,15 +136,86 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
       if (lead.date) lead.date = parseDate(lead.date);
       if (lead.value != null) lead.value = Number(lead.value) || 0;
       if (lead.rating != null) lead.rating = Math.max(0, Math.min(5, Number(lead.rating) || 0));
-      lead.custom_fields = { note: lead.note || '' };
+      lead.custom_fields = { ...custom, note: lead.note || '' };
+      (lead as Record<string, unknown>).__row = idx + 2;
       parsed.push(lead as Partial<Lead>);
     });
-    setRows(parsed);
+
+    // one mobile number = one lead / customer: skip rows whose number already exists, or repeats earlier in this file
+    let kept = parsed;
+    if (checkNumbers) {
+      const existing = await checkNumbers(parsed.map((r) => phoneKey(r.phone)).filter((k): k is string => !!k));
+      const seen = new Set<string>();
+      kept = parsed.filter((r) => {
+        const k = phoneKey(r.phone);
+        const row = (r as Record<string, unknown>).__row;
+        if (!k) return true;
+        const owner = existing.get(k);
+        if (owner) {
+          errs.push(`Row ${row}: mobile ${r.phone} is already used by ${describeOwner(owner)} — skipped`);
+          return false;
+        }
+        if (seen.has(k)) {
+          errs.push(`Row ${row}: mobile ${r.phone} is repeated in this file — skipped`);
+          return false;
+        }
+        seen.add(k);
+        return true;
+      });
+    }
+    kept.forEach((r) => delete (r as Record<string, unknown>).__row);
+    setRows(kept);
     setErrors(errs);
   };
 
+  const leadCustomFields = config.customFields.filter(
+    (f) => f.module === 'lead' && !['reference', 'note', 'image'].includes(f.field_key)
+  );
+
+  // Same columns, same order as the Add Lead form (+ Country Code before Phone)
+  const downloadFormSample = () => {
+    const firstOf = (v?: string[]) => (v && v.length ? v[0] : '');
+    const sourceName = config.sources.find((s) => s.is_default)?.name || config.sources[0]?.name || '';
+    const stageName = config.stages.find((s) => s.is_default && s.status === 'open')?.name || config.stages[0]?.name || '';
+    const columns: [string, string | number][] = [
+      ['Date', new Date().toLocaleDateString('en-GB')],
+      ['Source', sourceName],
+      ['Stage', stageName],
+      ['Rating', 3],
+      ...(config.campaigns.length > 0 ? ([['Campaign', config.campaigns[0].name]] as [string, string][]) : []),
+      ...leadCustomFields.map((f): [string, string] => [f.label, firstOf(f.options)]),
+      ['Note', 'REI EXPO'],
+      ['Name', 'Rajesh Patel'],
+      ['Company', 'Patel Trading Co.'],
+      ['Country Code', '91'],
+      ['Phone', '9876543210'],
+      ['Email', 'rajesh@example.com'],
+      ['Website', ''],
+      ['GST No.', ''],
+      ['Staff', staffList[0] || ''],
+      ['Location (Lat, Long)', ''],
+      ['Address', 'Street, area, landmark'],
+      ['City', 'RAJKOT'],
+      ['State', 'GUJARAT'],
+      ['Pincode', ''],
+      ['Country', 'India'],
+    ];
+    const ws = XLSX.utils.aoa_to_sheet([columns.map((c) => c[0]), columns.map((c) => c[1])]);
+    ws['!cols'] = columns.map((c) => ({ wch: Math.max(12, String(c[0]).length + 4) }));
+    const help = XLSX.utils.aoa_to_sheet([
+      ['Country', 'Country Code'],
+      ...COUNTRY_LIST.map((c) => [c.name, c.dial]),
+    ]);
+    help['!cols'] = [{ wch: 28 }, { wch: 14 }];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Leads');
+    XLSX.utils.book_append_sheet(wb, help, 'Country Codes');
+    XLSX.writeFile(wb, 'Leads_Import_Sample.xlsx');
+  };
+
   const downloadSample = () => {
-    const ws = XLSX.utils.aoa_to_sheet([SAMPLE_HEADERS, ['', new Date().toLocaleDateString('en-GB'), 'Rajesh Patel', 'Patel Trading Co.', '9876543210', 'rajesh@example.com', 'Requirement', 'REI EXPO', '', 'Call', 'New', staffList[0] || '', '0', '', '', 'RAJKOT', 'GUJARAT', '', 'India']]);
+    if (leadFormFormat) return downloadFormSample();
+    const ws =XLSX.utils.aoa_to_sheet([SAMPLE_HEADERS, ['', new Date().toLocaleDateString('en-GB'), 'Rajesh Patel', 'Patel Trading Co.', '9876543210', 'rajesh@example.com', 'Requirement', 'REI EXPO', '', 'Call', 'New', staffList[0] || '', '0', '', '', 'RAJKOT', 'GUJARAT', '', 'India']]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Leads');
     XLSX.writeFile(wb, 'Leads_Import_Sample.xlsx');
@@ -135,6 +241,9 @@ export const ImportLeadsModal: React.FC<ImportLeadsModalProps> = ({ isOpen, onCl
           Upload an Excel (.xlsx) or CSV file. The first row must contain column headers such as
           <span className="font-semibold"> Name, Company, Phone, Email, Title, Source, Stage, Staff, City</span>.
           Leave <span className="font-semibold">ID</span> empty to auto-number.
+          {leadFormFormat && (
+            <> Download the sample: it has the same columns as the Add Lead form. Give <span className="font-semibold">Country Code</span> (e.g. 91, 971) and <span className="font-semibold">Phone</span> in separate columns; the second sheet lists all country codes.</>
+          )}
         </p>
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#1a237e] hover:bg-[#151c65] text-white rounded font-semibold cursor-pointer">

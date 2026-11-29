@@ -25,6 +25,8 @@ import {
 } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import type { CrmConfig, Customer, SalesOrder } from '../../types/crm';
+import type { PhoneOwner } from '../../services/phoneService';
+import { customerExtras, extrasText } from '../../lib/extraContacts';
 import { TotalsStrip } from '../common/TotalsStrip';
 import { ToggleCustomerStatusModal } from './ToggleCustomerStatusModal';
 import { ImportCustomersModal } from './ImportCustomersModal';
@@ -47,6 +49,10 @@ interface CustomersListProps {
   onRefresh: () => void;
   isRefreshing?: boolean;
   staffList?: string[];
+  /** import: which numbers already belong to a lead / customer (those rows are skipped) */
+  checkNumbers?: (keys: string[]) => Promise<Map<string, PhoneOwner>>;
+  /** false hides "Download All" (flag `admin_only_download`: only the Admin may download); default shown */
+  canDownloadAll?: boolean;
 }
 
 // ── Columns: same list, order and defaults as UpTeams "Show" menu. ID and Staff are always shown. ──
@@ -366,6 +372,8 @@ export const CustomersList: React.FC<CustomersListProps> = ({
   onRefresh,
   isRefreshing = false,
   staffList = [],
+  checkNumbers,
+  canDownloadAll = true,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -445,7 +453,7 @@ export const CustomersList: React.FC<CustomersListProps> = ({
       if (term) {
         const hay = [
           cust.customer_number, cust.name, cust.company, cust.phone, cust.email, cust.website,
-          cust.address, cust.street, cust.area, cust.city, cust.state, cust.pincode, cust.staff_name, cust.gst,
+          cust.address, cust.street, cust.area, cust.city, cust.state, cust.pincode, cust.staff_name, cust.gst, extrasText(customerExtras(cust)),
         ]
           .filter(Boolean)
           .join(' ')
@@ -761,14 +769,16 @@ export const CustomersList: React.FC<CustomersListProps> = ({
           <span className="text-base font-bold text-gray-900 tracking-tight">Customers</span>
         </div>
 
-        <button
-          onClick={handleDownloadAll}
-          title="Download the filtered customers (shown columns) in Excel format"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Download All</span>
-        </button>
+        {canDownloadAll && (
+          <button
+            onClick={handleDownloadAll}
+            title="Download the filtered customers (shown columns) in Excel format"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download All</span>
+          </button>
+        )}
 
         {/* Search */}
         <div className="relative min-w-44 flex-1 sm:max-w-xs">
@@ -1191,6 +1201,7 @@ export const CustomersList: React.FC<CustomersListProps> = ({
         categories={categories.map((c) => c.name)}
         staffList={staffList}
         onImport={onImport}
+        checkNumbers={checkNumbers}
       />
 
       <SendMessageModal

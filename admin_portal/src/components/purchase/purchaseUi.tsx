@@ -90,6 +90,8 @@ export interface PickOption {
   title: string;
   subtitle?: string;
   search?: string;
+  /** small label shown beside the title (e.g. "Customer" / "Lead" when one list holds both) */
+  badge?: string;
 }
 
 /** Searchable dropdown (vendors, customers, leads) */
@@ -106,14 +108,17 @@ export const SearchPicker: React.FC<{
   const selected = options.find((o) => o.id === value);
   const results = useMemo(() => {
     const s = q.trim().toLowerCase();
-    const src = s ? options.filter((o) => [o.title, o.subtitle, o.search].filter(Boolean).some((v) => String(v).toLowerCase().includes(s))) : options;
+    const src = s ? options.filter((o) => [o.title, o.subtitle, o.search, o.badge].filter(Boolean).some((v) => String(v).toLowerCase().includes(s))) : options;
     return src.slice(0, 60);
   }, [q, options]);
   return (
     <div className="relative" ref={ref}>
       <button type="button" onClick={() => setOpen((v) => !v)} className={`${inputCls} flex items-center gap-2 text-left cursor-pointer`}>
         {Icon && <Icon className="w-3.5 h-3.5 text-gray-400 shrink-0" />}
-        <span className={`flex-1 truncate ${selected ? 'text-gray-900' : 'text-gray-400'}`}>{selected ? selected.title : placeholder}</span>
+        <span className={`flex-1 truncate ${selected ? 'text-gray-900' : 'text-gray-400'}`}>
+          {selected ? selected.title : placeholder}
+          {selected?.badge && <span className="ml-2 px-1.5 py-0.5 rounded bg-gray-100 text-gray-600 text-[10px] font-semibold align-middle">{selected.badge}</span>}
+        </span>
         <ChevronDown className="w-3.5 h-3.5 text-gray-400" />
       </button>
       {open && (
@@ -135,7 +140,10 @@ export const SearchPicker: React.FC<{
                 }}
                 className={`w-full text-left px-3 py-2 hover:bg-blue-50 cursor-pointer ${o.id === value ? 'bg-blue-50' : ''}`}
               >
-                <div className="font-semibold text-gray-800">{o.title}</div>
+                <div className="font-semibold text-gray-800">
+                  {o.title}
+                  {o.badge && <span className={`ml-2 px-1.5 py-0.5 rounded text-[10px] font-semibold align-middle ${o.badge === 'Lead' ? 'bg-amber-50 text-amber-700' : 'bg-emerald-50 text-emerald-700'}`}>{o.badge}</span>}
+                </div>
                 {o.subtitle && <div className="text-[11px] text-gray-500">{o.subtitle}</div>}
               </button>
             ))}

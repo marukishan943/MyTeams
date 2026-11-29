@@ -12,6 +12,8 @@ import {
   ChevronRight,
   ShoppingCart,
   ShieldCheck,
+  ListChecks,
+  MessageSquare,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { ModuleVisibilityConfig } from '../../types/crm';
@@ -32,6 +34,12 @@ interface SidebarProps {
   onOpenModuleVisibility?: () => void;
   /** Settings → Roles → Purchase is ticked for the signed-in user's role */
   canSeePurchase?: boolean;
+  /** flag `task_manager`: shows the Tasks & Follow-ups module under Dashboard (default hidden) */
+  showTasks?: boolean;
+  /** flag `templates_module` + the user's role has Templates ticked (Admin always): shows the Templates module */
+  showTemplates?: boolean;
+  /** overdue + due-today tasks of the signed-in user, shown as a small red count */
+  taskBadge?: number;
 }
 
 export const Sidebar: React.FC<SidebarProps> = ({
@@ -42,6 +50,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   moduleVisibility,
   onOpenModuleVisibility: _onOpenModuleVisibility,
   canSeePurchase = false,
+  showTasks = false,
+  showTemplates = false,
+  taskBadge = 0,
 }) => {
   const { user, logout } = useAuth();
 
@@ -101,6 +112,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: null,
     },
     {
+      id: 'tasks',
+      label: 'Tasks & Follow-up',
+      icon: ListChecks,
+      badge: null,
+    },
+    {
       id: 'leads',
       label: 'Leads',
       icon: Target,
@@ -137,6 +154,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: null,
     },
     {
+      id: 'templates',
+      label: 'Templates',
+      icon: MessageSquare,
+      badge: null,
+    },
+    {
       id: 'settings',
       label: 'Settings',
       icon: Settings,
@@ -152,6 +175,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const visibleNavItems = navItems.filter((item) => {
     if (item.id === 'dashboard') return true;
+    // Tasks & Follow-ups: only for companies that have the task_manager flag on
+    if (item.id === 'tasks') return showTasks;
+    // Templates module: only when the company flag is on and the user's role allows it
+    if (item.id === 'templates') return showTemplates;
     // platform owner only: every company, user limits, validity
     if (item.id === 'platform') return !!user?.is_platform_admin;
     // Purchase (vendors, bills, stock out): as set for the user's role in Settings → Roles
@@ -226,15 +253,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   setCurrentTab(item.id);
                   onCloseMobile();
                 }}
-                className={`w-full flex items-center px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`w-full flex items-center justify-between px-2.5 py-2 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
                   isActive
                     ? 'bg-[#3949ab] text-white shadow-sm'
                     : 'text-gray-300 hover:bg-[#263346] hover:text-white'
                 }`}
               >
                 <div className="flex items-center space-x-2.5 min-w-0">
-                  <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-white' : 'text-gray-400'}`} />
-                  <span className="truncate">{item.label}</span>
+                  <span className="relative shrink-0">
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-white' : 'text-gray-400'}`} />
+                    {item.id === 'tasks' && taskBadge > 0 && (
+                      <span className="absolute -top-1.5 -right-2 min-w-4 h-4 px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center" title={`${taskBadge} task${taskBadge > 1 ? 's' : ''} due`}>{taskBadge > 99 ? '99+' : taskBadge}</span>
+                    )}
+                  </span>
+                  <span className="truncate" title={item.label}>{item.label}</span>
                 </div>
               </button>
             );

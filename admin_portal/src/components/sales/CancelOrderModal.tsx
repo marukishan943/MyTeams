@@ -7,7 +7,7 @@ import {
   Loader2,
   Calendar,
 } from 'lucide-react';
-import type { SalesOrder } from '../../types/crm';
+import type { SalesOrder, Warehouse } from '../../types/crm';
 import { DispatchChoice, type DispatchChoiceValue } from './DispatchChoice';
 
 interface CancelOrderModalProps {
@@ -15,11 +15,13 @@ interface CancelOrderModalProps {
   isOpen: boolean;
   onClose: () => void;
   /** `dispatch` is the sales person's choice when a Proforma Invoice is converted */
-  onConfirm: (orderId: string, opts?: { dispatch?: DispatchChoiceValue }) => Promise<void>;
+  onConfirm: (orderId: string, opts?: { dispatch?: DispatchChoiceValue; warehouseId?: string }) => Promise<void>;
   isCancelling?: boolean;
   /** 'cancel' (default) or 'convert' (Proforma Invoice → Invoice) */
   mode?: 'cancel' | 'convert';
   contactName?: string;
+  /** flag `multi_warehouse`: converting asks which warehouse the invoice is dispatched from */
+  warehouses?: Warehouse[];
 }
 
 export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
@@ -30,11 +32,17 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
   isCancelling = false,
   mode = 'cancel',
   contactName,
+  warehouses,
 }) => {
   const isConvert = mode === 'convert';
   const [dispatchChoice, setDispatchChoice] = useState<DispatchChoiceValue>('department');
+  const [warehouseId, setWarehouseId] = useState('');
   useEffect(() => {
-    if (isOpen) setDispatchChoice('department');
+    if (isOpen) {
+      setDispatchChoice('department');
+      setWarehouseId(warehouses?.find((w) => w.is_default)?.id || warehouses?.[0]?.id || '');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, order?.id]);
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -130,6 +138,16 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
           </div>
         </div>
 
+        {isConvert && warehouses && (
+          <div className="mt-4 text-left">
+            <label className="block text-xs font-semibold text-gray-700 mb-1">Dispatch from warehouse</label>
+            <select value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)} className="w-full text-xs border border-gray-300 rounded-md px-2.5 py-2 bg-white cursor-pointer">
+              {warehouses.filter((w) => w.is_active).map((w) => (
+                <option key={w.id} value={w.id}>{w.name}</option>
+              ))}
+            </select>
+          </div>
+        )}
         {isConvert && <DispatchChoice value={dispatchChoice} onChange={setDispatchChoice} className="mt-4 text-left" />}
 
         {/* Action Buttons */}
@@ -146,7 +164,7 @@ export const CancelOrderModal: React.FC<CancelOrderModalProps> = ({
             type="button"
             disabled={isCancelling}
             onClick={async () => {
-              await onConfirm(order.id, isConvert ? { dispatch: dispatchChoice } : undefined);
+              await onConfirm(order.id, isConvert ? { dispatch: dispatchChoice, warehouseId: warehouses ? warehouseId : undefined } : undefined);
               onClose();
             }}
             className={`flex-1 px-4 py-2.5 rounded-xl text-white text-xs font-bold transition-all shadow-md disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer ${

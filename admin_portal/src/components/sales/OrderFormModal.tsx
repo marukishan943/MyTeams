@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal } from '../common/Modal';
 import { Plus, Trash2, Search, User, Calendar, ChevronDown } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
-import type { SalesOrder, OrderItem, Customer, Lead, InventoryItem, CustomFieldConfig } from '../../types/crm';
+import type { SalesOrder, OrderItem, Customer, Lead, InventoryItem, CustomFieldConfig, Warehouse } from '../../types/crm';
 import { calcLine, calcTotals, defaultPrefix, docName, fmtINR, useCompany } from './salesUtils';
 import { docNotes, docTerms, upiQrDataUrl } from './orderDocument';
 import { DispatchChoice, newDispatch, type DispatchChoiceValue } from './DispatchChoice';
@@ -23,6 +23,8 @@ interface OrderFormModalProps {
   /** Settings → Sales → Custom Fields (module "order") */
   customFields?: CustomFieldConfig[];
   currentUserName?: string;
+  /** flag `multi_warehouse`: an invoice asks which warehouse it is dispatched from */
+  warehouses?: Warehouse[];
 }
 
 const inputCls =
@@ -146,8 +148,10 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   orders = [],
   customFields = [],
   currentUserName = '',
+  warehouses,
 }) => {
   const company = useCompany();
+  const [warehouseId, setWarehouseId] = useState('');
   const [type, setType] = useState<SalesOrder['type']>(defaultType);
   const [orderNumber, setOrderNumber] = useState('');
   const [contactKind, setContactKind] = useState<'customer' | 'lead'>('customer');
@@ -195,6 +199,13 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
   useEffect(() => {
     if (isOpen) setDispatchChoice('department');
   }, [isOpen]);
+
+  // dispatch warehouse: the invoice's own, else the company's default one
+  useEffect(() => {
+    if (!isOpen || !warehouses) return;
+    setWarehouseId(initialData?.warehouse_id || warehouses.find((w) => w.is_default)?.id || warehouses[0]?.id || '');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, initialData?.id, warehouses?.length]);
 
   // Products always come fresh from Settings → Sales → Products
   useEffect(() => {
@@ -358,6 +369,8 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
         total_amount: totals.total,
         ...(initialData ? {} : { payment_amount: 0, payment_status: 'unpaid', created_by_name: currentUserName }),
         ...(!initialData && type === 'invoice' ? { dispatch: newDispatch(dispatchChoice, currentUserName) } : {}),
+        // the warehouse the stock goes out of (only companies with warehouses; a dispatched invoice keeps its own)
+        ...(warehouses && type === 'invoice' && initialData?.dispatch?.status !== 'done' ? { warehouse_id: warehouseId || null } : {}),
       });
       onClose();
     } catch (err: unknown) {
@@ -376,6 +389,29 @@ export const OrderFormModal: React.FC<OrderFormModalProps> = ({
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {error && <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs rounded-lg">{error}</div>}
+
+        {warehouses && type === 'invoice' && (
+          <div className="bg-white p-4 rounded-xl border border-gray-200 max-w-sm">
+            <label className={labelCls}>
+              Dispatch from warehouse <span className="text-rose-500">*</span>
+            </label>
+            <select
+              value={warehouseId}
+              onChange={(e) => setWarehouseId(e.target.value)}
+              disabled={initialData?.dispatch?.status === 'done'}
+              className={`${inputCls} cursor-pointer disabled:bg-gray-100`}
+              title={initialData?.dispatch?.status === 'done' ? 'Already dispatched: the warehouse cannot be changed' : undefined}
+            >
+              {warehouses
+                .filter((w) => w.is_active || w.id === warehouseId)
+                .map((w) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                  </option>
+                ))}
+            </select>
+          </div>
+        )}
 
         {!initialData && type === 'invoice' && (
           <div className="bg-white p-4 rounded-xl border border-gray-200">

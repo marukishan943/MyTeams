@@ -19,9 +19,12 @@ import {
   Search,
   ShoppingCart,
   Trash2,
+  Warehouse as WarehouseIcon,
 } from 'lucide-react';
-import type { Customer, InventoryItem, Lead, PurchaseActions, PurchaseBill, PurchaseSection, StockAdjustment, StockAdjustmentType, Vendor, VendorPayment } from '../../types/crm';
+import type { Customer, InventoryItem, Lead, PurchaseActions, PurchaseBill, PurchaseSection, StockAdjustment, StockAdjustmentType, StockTransfer, Vendor, VendorPayment, Warehouse, WarehouseStockMap } from '../../types/crm';
 import { adjLabel, netStock, purchaseService, purLabel, venLabel, type StockSummary } from '../../services/purchaseService';
+import { warehouseService } from '../../services/warehouseService';
+import { WarehousesTab } from './WarehousesTab';
 import { InventoryDetailModal } from '../sales/InventoryDetailModal';
 import { confirmDialog } from '../common/confirmDialog';
 import { TotalsStrip } from '../common/TotalsStrip';
@@ -33,7 +36,7 @@ import { VendorPaymentModal } from './VendorPaymentModal';
 import { StockAdjustmentModal } from './StockAdjustmentModal';
 import { BillDetailModal, BillStatusPill, VendorDetailModal, billStatusKey } from './PurchaseDetailModals';
 
-type SubTab = 'vendors' | 'bills' | 'payments' | 'stock' | 'inventory';
+type SubTab = 'vendors' | 'bills' | 'payments' | 'stock' | 'inventory' | 'warehouses';
 type DatePreset = 'all' | 'this_month' | 'last_month' | 'this_year' | 'custom';
 
 interface PurchaseViewProps {
@@ -49,6 +52,10 @@ interface PurchaseViewProps {
   /** Inventory tab → "Add Product" */
   onAddProduct?: () => void;
   notify: (type: 'success' | 'error' | 'info', message: string) => void;
+  /** flag `multi_warehouse`: Warehouses tab, and a warehouse on purchase bills and stock entries */
+  multiWarehouse?: boolean;
+  /** Settings → Roles → Warehouses: what this user may do in the Warehouses tab */
+  warehouseAccess?: { view: boolean; add: boolean; edit: boolean; delete: boolean };
 }
 
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -64,9 +71,11 @@ function presetRange(p: DatePreset, from: string, to: string): [string, string] 
 
 const PAGE_SIZES = [10, 25, 50, 100];
 
-export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers, leads, staffList, currentUserName, perm, onStockChanged, onAddProduct, notify }) => {
+export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers, leads, staffList, currentUserName, perm, onStockChanged, onAddProduct, notify, multiWarehouse = false, warehouseAccess }) => {
+  const whAccess = warehouseAccess || { view: perm.inventory.view, add: perm.inventory.add, edit: perm.inventory.add, delete: perm.inventory.add };
+  const showWarehouses = multiWarehouse && whAccess.view;
   // only the parts this role may open are shown; start on the first of them (Purchase Bills when allowed)
-  const ORDER: SubTab[] = ['vendors', 'bills', 'payments', 'stock', 'inventory'];
+  const ORDER: PurchaseSection[] = ['vendors', 'bills', 'payments', 'stock', 'inventory'];
   const visibleTabs = ORDER.filter((t) => perm[t].view);
   const [tab, setTab] = useState<SubTab>(() => {
     let want = '';
@@ -76,14 +85,27 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers
     } catch {
       /* ignore */
     }
+    if (want === 'warehouses' && showWarehouses) return 'warehouses';
     const w = ORDER.find((t) => t === want);
     if (w && perm[w].view) return w;
-    return perm.bills.view ? 'bills' : visibleTabs[0] || 'bills';
+    if (perm.bills.view) return 'bills';
+    return visibleTabs[0] || (showWarehouses ? 'warehouses' : 'bills');
   });
   useEffect(() => {
-    if (!perm[tab].view && visibleTabs.length) setTab(visibleTabs[0]);
+    if (tab === 'warehouses') {
+      if (!showWarehouses && visibleTabs.length) setTab(visibleTabs[0]);
+      return;
+    }
+    if (!perm[tab as PurchaseSection].view) {
+      if (visibleTabs.length) setTab(visibleTabs[0]);
+      else if (showWarehouses) setTab('warehouses');
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [perm, tab]);
+  }, [perm, tab, showWarehouses]);
+  // warehouses (flag `multi_warehouse`): the list, stock of every product in each, and the transfers
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [whStock, setWhStock] = useState<WarehouseStockMap>({});
+  const [transfers, setTransfers] = useState<StockTransfer[]>([]);
   const needsDocs = perm.vendors.view || perm.bills.view || perm.payments.view;
   const [summary, setSummary] = useState<Record<string, StockSummary>>({});
   const [productDetail, setProductDetail] = useState<InventoryItem | null>(null);
@@ -121,6 +143,16 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers
         perm.stock.view ? purchaseService.fetchAdjustments() : Promise.resolve([] as StockAdjustment[]),
         perm.inventory.view ? purchaseService.fetchStockSummary().catch(() => ({} as Record<string, StockSummary>)) : Promise.resolve({} as Record<string, StockSummary>),
       ]);
+      if (multiWarehouse) {
+        const [w, ws, tr] = await Promise.all([
+          warehouseService.fetchWarehouses(),
+          warehouseService.fetchStock().catch(() => ({} as WarehouseStockMap)),
+          warehouseService.fetchTransfers().catch(() => [] as StockTransfer[]),
+        ]);
+        setWarehouses(w);
+        setWhStock(ws);
+        setTransfers(tr);
+      }
       setSummary(s);
       setVendors(v);
       setBills(b);
@@ -133,7 +165,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers
       setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsDocs, perm.stock.view, perm.inventory.view]);
+  }, [needsDocs, perm.stock.view, perm.inventory.view, multiWarehouse]);
   useEffect(() => {
     load();
   }, [load]);
@@ -378,10 +410,29 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers
           {perm.payments.view && navBtn('payments', 'Payments', CreditCard)}
           {perm.stock.view && navBtn('stock', 'Stock Out', PackageMinus)}
           {perm.inventory.view && navBtn('inventory', 'Inventory', Package)}
+          {showWarehouses && navBtn('warehouses', 'Warehouses', WarehouseIcon)}
         </nav>
       </div>
 
-      <div className="flex-1 flex flex-col min-w-0 bg-white">
+      {tab === 'warehouses' && showWarehouses && (
+        <WarehousesTab
+          warehouses={warehouses}
+          stock={whStock}
+          transfers={transfers}
+          inventory={inventory}
+          canAdd={whAccess.add}
+          canEdit={whAccess.edit}
+          canDelete={whAccess.delete}
+          currentUserName={currentUserName}
+          onChanged={() => {
+            load();
+            onStockChanged();
+          }}
+          notify={notify}
+        />
+      )}
+
+      <div className={`flex-1 flex flex-col min-w-0 bg-white ${tab === 'warehouses' && showWarehouses ? 'hidden' : ''}`}>
         {/* ── top bar ── */}
         <div className="w-full bg-white px-4 py-2.5 border-b border-gray-200 flex flex-wrap items-center gap-2.5 shadow-2xs">
           <div className="flex items-center gap-2 mr-1">
@@ -853,6 +904,7 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers
           staffList={staffList}
           currentUserName={currentUserName}
           defaultVendorId={billForm.vendorId}
+          warehouses={multiWarehouse ? warehouses : undefined}
           onClose={() => setBillForm(null)}
           onAddVendor={perm.vendors.add ? () => setVendorForm({ vendor: null }) : undefined}
           onSaved={(b) => {
@@ -883,6 +935,8 @@ export const PurchaseView: React.FC<PurchaseViewProps> = ({ inventory, customers
         <StockAdjustmentModal
           entry={adjForm.entry}
           defaultType={adjForm.type}
+          warehouses={multiWarehouse ? warehouses : undefined}
+          warehouseStock={multiWarehouse ? whStock : undefined}
           inventory={inventory}
           customers={customers}
           leads={leads}

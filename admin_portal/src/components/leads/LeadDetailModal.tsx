@@ -1,5 +1,8 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Modal } from '../common/Modal';
+import { getLeadAttachment, openLeadAttachment } from '../../lib/leadAttachment';
+import { LeadFollowupLog } from '../tasks/LeadFollowupLog';
+import { leadExtras } from '../../lib/extraContacts';
 import {
   Building,
   Phone,
@@ -37,9 +40,13 @@ interface LeadDetailModalProps {
   config: CrmConfig;
   orders: SalesOrder[];
   currentUserName?: string;
+  /** flag `task_manager`: shows an "Add task" button that opens the task form for this lead */
+  onAddTask?: (lead: Lead) => void;
+  /** flag `task_manager`: adds a "Follow-ups" tab (the follow-up log of this lead); the key reloads it when tasks change */
+  followupsKey?: string;
 }
 
-type Tab = 'lead' | 'notes' | 'sales';
+type Tab = 'lead' | 'notes' | 'sales' | 'followups';
 
 function hexToRgba(hex: string, alpha: number) {
   const h = hex.replace('#', '');
@@ -73,6 +80,8 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
   config,
   orders,
   currentUserName,
+  onAddTask,
+  followupsKey,
 }) => {
   const [tab, setTab] = useState<Tab>('lead');
   const [notes, setNotes] = useState<LeadNote[]>([]);
@@ -90,11 +99,11 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
     }
   }, [lead?.id, isOpen]);
 
-  // Reload notes after a stage change (system note is written)
+  // Reload notes after a stage change (system note is written), and when automatic follow-ups wrote their log lines
   useEffect(() => {
     if (lead?.id && isOpen) loadNotes(lead.id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lead?.stage]);
+  }, [lead?.stage, followupsKey]);
 
   const loadNotes = async (leadId: string) => {
     setIsLoadingNotes(true);
@@ -225,6 +234,11 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
             <button onClick={() => setMessage('email')} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-semibold cursor-pointer">
               <Mail className="w-3.5 h-3.5" /> Email
             </button>
+            {onAddTask && (
+              <button onClick={() => onAddTask(lead)} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-semibold cursor-pointer">
+                <Clock className="w-3.5 h-3.5" /> Add task
+              </button>
+            )}
             <button
               onClick={() => {
                 onClose();
@@ -242,7 +256,12 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
           {tabBtn('lead', 'Lead')}
           {tabBtn('notes', 'Notes', notes.length)}
           {tabBtn('sales', 'Sales', leadOrders.length)}
+          {followupsKey !== undefined && tabBtn('followups', 'Follow-ups')}
         </div>
+
+        {tab === 'followups' && followupsKey !== undefined && (
+          <LeadFollowupLog leadId={lead.id} refreshKey={followupsKey} stageName={(k) => config.stages.find((s) => s.key === k)?.name || k} />
+        )}
 
         {tab === 'lead' && (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -260,6 +279,17 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
                   <a href={`mailto:${lead.email}`} className="text-[#3949ab] hover:underline">{lead.email}</a>
                 </Row>
               )}
+              {/* extra numbers / emails (reference only: Call, WhatsApp and Email buttons use the main ones above) */}
+              {leadExtras(lead).phones.map((p, i) => (
+                <Row key={`xp${i}`} icon={<Phone className="w-3.5 h-3.5 text-gray-300" />} label={p.label ? `Phone (${p.label})` : 'Alt. Phone'}>
+                  <a href={`tel:${p.value}`} className="text-[#3949ab] hover:underline">{p.value}</a>
+                </Row>
+              ))}
+              {leadExtras(lead).emails.map((m, i) => (
+                <Row key={`xe${i}`} icon={<Mail className="w-3.5 h-3.5 text-gray-300" />} label={m.label ? `Email (${m.label})` : 'Alt. Email'}>
+                  <a href={`mailto:${m.value}`} className="text-[#3949ab] hover:underline">{m.value}</a>
+                </Row>
+              ))}
               {lead.website && (
                 <Row icon={<Globe className="w-3.5 h-3.5 text-gray-400" />} label="Website">
                   <a href={/^https?:/i.test(lead.website) ? lead.website : `https://${lead.website}`} target="_blank" rel="noreferrer" className="text-[#3949ab] hover:underline">{lead.website}</a>
@@ -301,6 +331,17 @@ export const LeadDetailModal: React.FC<LeadDetailModalProps> = ({
                     <Row key={f.id} icon={<Tag className="w-3.5 h-3.5 text-gray-400" />} label={f.label}>{String(v)}</Row>
                   ) : null;
                 })}
+              {getLeadAttachment(lead.custom_fields) && (
+                <Row icon={<FileText className="w-3.5 h-3.5 text-gray-400" />} label="Attachment">
+                  <button
+                    type="button"
+                    onClick={() => openLeadAttachment(getLeadAttachment(lead.custom_fields)!.path).catch((e) => alert(e.message))}
+                    className="text-[#1a237e] underline cursor-pointer text-left"
+                  >
+                    {getLeadAttachment(lead.custom_fields)!.name}
+                  </button>
+                </Row>
+              )}
               {(lead.visit_images || []).length > 0 && (
                 <Row icon={<FileText className="w-3.5 h-3.5 text-gray-400" />} label="Image">
                   <span className="flex flex-wrap gap-2">

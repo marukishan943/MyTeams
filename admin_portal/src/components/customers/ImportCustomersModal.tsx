@@ -3,6 +3,8 @@ import * as XLSX from 'xlsx';
 import { Download, Upload } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import type { Customer } from '../../types/crm';
+import { phoneKey } from '../../lib/phoneKey';
+import { describeOwner, type PhoneOwner } from '../../services/phoneService';
 
 interface ImportCustomersModalProps {
   isOpen: boolean;
@@ -10,6 +12,8 @@ interface ImportCustomersModalProps {
   categories: string[];
   staffList: string[];
   onImport: (rows: Partial<Customer>[]) => Promise<number>;
+  /** which of these numbers (phone keys) already belong to a lead / customer; rows with such a number are skipped */
+  checkNumbers?: (keys: string[]) => Promise<Map<string, PhoneOwner>>;
 }
 
 // Header aliases (case/space-insensitive) -> customer column
@@ -33,7 +37,7 @@ function parseStatus(v: unknown): 'Active' | 'Inactive' {
   return ['no', 'n', 'false', '0', 'inactive'].includes(s) ? 'Inactive' : 'Active';
 }
 
-export const ImportCustomersModal: React.FC<ImportCustomersModalProps> = ({ isOpen, onClose, categories, staffList, onImport }) => {
+export const ImportCustomersModal: React.FC<ImportCustomersModalProps> = ({ isOpen, onClose, categories, staffList, onImport, checkNumbers }) => {
   const [rows, setRows] = useState<Partial<Customer>[]>([]);
   const [fileName, setFileName] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
@@ -87,9 +91,34 @@ export const ImportCustomersModal: React.FC<ImportCustomersModalProps> = ({ isOp
       if (!cust.address && (cust.street || cust.area)) {
         cust.address = [cust.street, cust.area].filter(Boolean).join(', ');
       }
+      (cust as Record<string, unknown>).__row = idx + 2;
       parsed.push(cust as Partial<Customer>);
     });
-    setRows(parsed);
+
+    // one mobile number = one lead / customer: skip rows whose number already exists, or repeats earlier in this file
+    let kept = parsed;
+    if (checkNumbers) {
+      const existing = await checkNumbers(parsed.map((r) => phoneKey(r.phone)).filter((k): k is string => !!k));
+      const seen = new Set<string>();
+      kept = parsed.filter((r) => {
+        const k = phoneKey(r.phone);
+        const row = (r as Record<string, unknown>).__row;
+        if (!k) return true;
+        const owner = existing.get(k);
+        if (owner) {
+          errs.push(`Row ${row}: mobile ${r.phone} is already used by ${describeOwner(owner)} — skipped`);
+          return false;
+        }
+        if (seen.has(k)) {
+          errs.push(`Row ${row}: mobile ${r.phone} is repeated in this file — skipped`);
+          return false;
+        }
+        seen.add(k);
+        return true;
+      });
+    }
+    kept.forEach((r) => delete (r as Record<string, unknown>).__row);
+    setRows(kept);
     setErrors(errs);
   };
 

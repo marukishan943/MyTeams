@@ -28,6 +28,8 @@ import type { CrmConfig, Lead } from '../../types/crm';
 import { ConvertLeadModal } from './ConvertLeadModal';
 import { SendMessageModal, type MessageTarget } from './SendMessageModal';
 import { ImportLeadsModal } from './ImportLeadsModal';
+import type { PhoneOwner } from '../../services/phoneService';
+import { extrasText, leadExtras } from '../../lib/extraContacts';
 
 import { confirmDialog } from '../common/confirmDialog';
 import { TotalsStrip } from '../common/TotalsStrip';
@@ -45,12 +47,22 @@ interface LeadsListProps {
   isRefreshing?: boolean;
   onConvertToCustomer?: (lead: Lead) => Promise<void> | void;
   staffList: string[];
+  /** flag `phone_country_code`: adds a Country filter (default off) */
+  countryFilterEnabled?: boolean;
+  /** import: which numbers already belong to a lead / customer (those rows are skipped) */
+  checkNumbers?: (keys: string[]) => Promise<Map<string, PhoneOwner>>;
+  /** false hides "Download All" (flag `admin_only_download`: only the Admin may download); default shown */
+  canDownloadAll?: boolean;
+  /** opened from a dashboard click: resets the filters and applies this stage / country (nonce makes each click count) */
+  preset?: { stage?: string; country?: string; ids?: string[]; label?: string; nonce: number } | null;
 }
 
 // ── Columns (UpTeams list columns + optional extras) ──
-type ColumnKey =
+type StaticColumnKey =
   | 'date' | 'lead_number' | 'name' | 'company' | 'phone' | 'email' | 'title' | 'note' | 'city' | 'stage' | 'staff'
-  | 'source' | 'rating' | 'value' | 'area' | 'state' | 'created_by' | 'created_at';
+  | 'source' | 'rating' | 'value' | 'area' | 'state' | 'country' | 'created_by' | 'created_at';
+/** Lead custom fields are extra columns keyed "cf:<field_key>" (hidden until switched on in the eye menu). */
+type ColumnKey = StaticColumnKey | `cf:${string}`;
 
 const COLUMNS: { key: ColumnKey; label: string; defaultVisible: boolean }[] = [
   { key: 'date', label: 'Date', defaultVisible: true },
@@ -69,6 +81,7 @@ const COLUMNS: { key: ColumnKey; label: string; defaultVisible: boolean }[] = [
   { key: 'value', label: 'Value (₹)', defaultVisible: false },
   { key: 'area', label: 'Area', defaultVisible: false },
   { key: 'state', label: 'State', defaultVisible: false },
+  { key: 'country', label: 'Country', defaultVisible: false },
   { key: 'created_by', label: 'Created By', defaultVisible: false },
   { key: 'created_at', label: 'Created At', defaultVisible: false },
 ];
@@ -235,8 +248,16 @@ export const LeadsList: React.FC<LeadsListProps> = ({
   isRefreshing,
   onConvertToCustomer,
   staffList,
+  countryFilterEnabled = false,
+  checkNumbers,
+  canDownloadAll = true,
+  preset,
 }) => {
   const [searchTerm, setSearchTerm] = useState('');
+  const [countryFilter, setCountryFilter] = useState<string>('all');
+  const columnsMenuRef = useRef<HTMLDivElement>(null);
+  // only these leads (a number clicked on the dashboard); cleared with "Clear filters"
+  const [idsFilter, setIdsFilter] = useState<{ ids: Set<string>; label: string } | null>(null);
   const [stageFilter, setStageFilter] = useState<string>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'closed'>('all');
   const [sourceFilter, setSourceFilter] = useState<string>('all');
@@ -279,6 +300,32 @@ export const LeadsList: React.FC<LeadsListProps> = ({
   const stageName = (key: string) => stageByKey[key]?.name || key;
   const sortedStages = useMemo(() => [...config.stages].sort((a, b) => a.order_no - b.order_no), [config.stages]);
 
+  // Custom fields of leads can be shown as columns too (off until chosen)
+  const allColumns = useMemo(
+    () => [
+      ...COLUMNS,
+      ...config.customFields
+        .filter((f) => f.module === 'lead' && !['reference', 'note', 'image'].includes(f.field_key))
+        .map((f) => ({ key: `cf:${f.field_key}` as ColumnKey, label: f.label, defaultVisible: false })),
+    ],
+    [config.customFields]
+  );
+
+  const countries = useMemo(
+    () => [...new Set(leads.map((l) => (l.country || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    [leads]
+  );
+
+  // Close the eye (column visibility) menu when clicking anywhere outside it
+  useEffect(() => {
+    if (!showColumns) return;
+    const handler = (e: MouseEvent) => {
+      if (columnsMenuRef.current && !columnsMenuRef.current.contains(e.target as Node)) setShowColumns(false);
+    };
+    document.addEventListener('mousedown', handler);
+    return () => document.removeEventListener('mousedown', handler);
+  }, [showColumns]);
+
   useEffect(() => {
     try {
       localStorage.setItem(COLS_STORAGE_KEY, JSON.stringify([...visibleCols]));
@@ -294,10 +341,11 @@ export const LeadsList: React.FC<LeadsListProps> = ({
     const term = searchTerm.trim().toLowerCase();
     const range = dateRange(datePreset, dateFrom, dateTo);
     return leads.filter((lead) => {
+      if (idsFilter && !idsFilter.ids.has(lead.id)) return false;
       if (term) {
         const hay = [
           lead.name, lead.company, lead.phone, lead.lead_number, lead.email, lead.title, lead.note,
-          lead.city, lead.state, lead.area, lead.staff_name,
+          lead.city, lead.state, lead.area, lead.staff_name, extrasText(leadExtras(lead)),
         ]
           .filter(Boolean)
           .join(' ')
@@ -310,6 +358,7 @@ export const LeadsList: React.FC<LeadsListProps> = ({
       }
       if (sourceFilter !== 'all' && lead.source !== sourceFilter) return false;
       if (staffFilter !== 'all' && (lead.staff_name || '') !== staffFilter) return false;
+      if (countryFilterEnabled && countryFilter !== 'all' && (lead.country || '').trim() !== countryFilter) return false;
       if (range) {
         const t = new Date(leadDate(lead)).getTime();
         if (t < range[0] || t >= range[1]) return false;
@@ -321,7 +370,7 @@ export const LeadsList: React.FC<LeadsListProps> = ({
       if (adv.minRating && (lead.rating || 0) < adv.minRating) return false;
       return true;
     });
-  }, [leads, searchTerm, statusFilter, sourceFilter, staffFilter, datePreset, dateFrom, dateTo, adv, stageByKey]);
+  }, [leads, searchTerm, statusFilter, sourceFilter, staffFilter, countryFilter, countryFilterEnabled, datePreset, dateFrom, dateTo, adv, stageByKey, idsFilter]);
 
   const stageCounts = useMemo(() => {
     const acc: Record<string, number> = { all: baseFiltered.length };
@@ -352,6 +401,7 @@ export const LeadsList: React.FC<LeadsListProps> = ({
         case 'source':
           return sourceName(l.source).toLowerCase();
         default:
+          if (sort.key.startsWith('cf:')) return String((l.custom_fields || {})[sort.key.slice(3)] ?? '').toLowerCase();
           return String((l as unknown as Record<string, unknown>)[sort.key] ?? '').toLowerCase();
       }
     };
@@ -389,6 +439,7 @@ export const LeadsList: React.FC<LeadsListProps> = ({
 
   const activeFilterCount =
     (statusFilter !== 'all' ? 1 : 0) + (sourceFilter !== 'all' ? 1 : 0) + (staffFilter !== 'all' ? 1 : 0) +
+    (countryFilterEnabled && countryFilter !== 'all' ? 1 : 0) + (idsFilter ? 1 : 0) +
     (datePreset !== 'all' ? 1 : 0) + Object.values(adv).filter((v) => v !== '' && v !== 0).length;
 
   const clearFilters = () => {
@@ -396,12 +447,23 @@ export const LeadsList: React.FC<LeadsListProps> = ({
     setStatusFilter('all');
     setSourceFilter('all');
     setStaffFilter('all');
+    setCountryFilter('all');
+    setIdsFilter(null);
     setDatePreset('all');
     setDateFrom('');
     setDateTo('');
     setAdv({ city: '', state: '', title: '', minRating: 0, campaign: '' });
     resetPage();
   };
+
+  useEffect(() => {
+    if (!preset) return;
+    clearFilters();
+    setStageFilter(preset.stage || 'all');
+    setCountryFilter(preset.country || 'all');
+    setIdsFilter(preset.ids ? { ids: new Set(preset.ids), label: preset.label || 'Selected from dashboard' } : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preset?.nonce]);
 
   const handleDownloadAll = () => {
     if (filteredLeads.length === 0) {
@@ -515,9 +577,13 @@ export const LeadsList: React.FC<LeadsListProps> = ({
   };
 
   const isVisible = (k: ColumnKey) => visibleCols.has(k);
-  const visibleColumnDefs = COLUMNS.filter((c) => isVisible(c.key));
+  const visibleColumnDefs = allColumns.filter((c) => isVisible(c.key));
 
   const renderCell = (lead: Lead, key: ColumnKey) => {
+    if (key.startsWith('cf:')) {
+      const v = (lead.custom_fields || {})[key.slice(3)];
+      return <span className="text-xs text-gray-700 block max-w-40 truncate" title={v ? String(v) : ''}>{v ? String(v) : ''}</span>;
+    }
     switch (key) {
       case 'date':
         return <span className="text-gray-700 font-medium text-xs uppercase whitespace-nowrap">{formatListDate(leadDate(lead))}</span>;
@@ -568,6 +634,8 @@ export const LeadsList: React.FC<LeadsListProps> = ({
         return <span className="text-xs text-gray-700 truncate block max-w-40">{lead.area || lead.street || ''}</span>;
       case 'state':
         return <span className="text-xs text-gray-700 uppercase">{lead.state || ''}</span>;
+      case 'country':
+        return <span className="text-xs text-gray-700 whitespace-nowrap">{lead.country || ''}</span>;
       case 'created_by':
         return <span className="text-xs text-gray-700">{lead.created_by_name || ''}</span>;
       case 'created_at':
@@ -590,14 +658,16 @@ export const LeadsList: React.FC<LeadsListProps> = ({
           <span className="text-base font-bold text-gray-900 tracking-tight">Leads</span>
         </div>
 
-        <button
-          onClick={handleDownloadAll}
-          title="Download all filtered leads in Excel format"
-          className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-        >
-          <Download className="w-3.5 h-3.5" />
-          <span>Download All</span>
-        </button>
+        {canDownloadAll && (
+          <button
+            onClick={handleDownloadAll}
+            title="Download all filtered leads in Excel format"
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Download All</span>
+          </button>
+        )}
 
         {/* Search */}
         <div className="relative min-w-44 flex-1 sm:max-w-xs">
@@ -678,6 +748,19 @@ export const LeadsList: React.FC<LeadsListProps> = ({
           <UserIcon className="w-3.5 h-3.5 text-gray-400 shrink-0" />
         </div>
 
+        {/* Country (flag phone_country_code) */}
+        {countryFilterEnabled && (
+          <div className={filterBox}>
+            <select className={selectCls} value={countryFilter} onChange={(e) => { setCountryFilter(e.target.value); resetPage(); }}>
+              <option value="all">Country: All</option>
+              {countries.map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
+            </select>
+            <Tag className="w-3.5 h-3.5 text-gray-400 shrink-0" />
+          </div>
+        )}
+
         <div className="flex items-center gap-1.5 ml-auto">
           <button title="Filter" onClick={() => setShowAdvanced((v) => !v)} className={iconBtn}>
             <Filter className="w-3.5 h-3.5" />
@@ -688,13 +771,13 @@ export const LeadsList: React.FC<LeadsListProps> = ({
           <button title="Refresh" onClick={onRefresh} className={iconBtn}>
             <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
           </button>
-          <div className="relative">
+          <div className="relative" ref={columnsMenuRef}>
             <button title="Column Visibility" onClick={() => setShowColumns((v) => !v)} className={iconBtn}>
               <Eye className="w-3.5 h-3.5" />
             </button>
             {showColumns && (
               <div className="absolute right-0 top-9 z-40 w-52 bg-white border border-gray-200 rounded-md shadow-xl p-2 text-xs max-h-80 overflow-y-auto">
-                {COLUMNS.map((c) => (
+                {allColumns.map((c) => (
                   <label key={c.key} className="flex items-center gap-2 px-2 py-1.5 hover:bg-gray-50 rounded cursor-pointer">
                     <input
                       type="checkbox"
@@ -758,6 +841,15 @@ export const LeadsList: React.FC<LeadsListProps> = ({
               <X className="w-3.5 h-3.5" /> Clear all filters
             </button>
           )}
+        </div>
+      )}
+
+      {idsFilter && (
+        <div className="w-full bg-indigo-50 px-4 py-2 border-b border-indigo-100 flex items-center gap-2 text-xs text-indigo-900">
+          <span>Showing <b>{idsFilter.ids.size}</b> lead{idsFilter.ids.size === 1 ? '' : 's'}: {idsFilter.label}</span>
+          <button onClick={() => { setIdsFilter(null); resetPage(); }} className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:underline cursor-pointer">
+            <X className="w-3.5 h-3.5" /> Show all leads
+          </button>
         </div>
       )}
 
@@ -981,6 +1073,8 @@ export const LeadsList: React.FC<LeadsListProps> = ({
         config={config}
         staffList={staffList}
         onImport={onImport}
+        leadFormFormat={countryFilterEnabled}
+        checkNumbers={checkNumbers}
       />
     </div>
   );

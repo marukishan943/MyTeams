@@ -17,8 +17,12 @@ export const DispatchPanel: React.FC<{
   /** Dispatch department / Admin: may fill in the details */
   canAct: boolean;
   onSaved: (updated: SalesOrder) => void;
-}> = ({ order, canAct, onSaved }) => {
+  /** flag `dispatch_notify`: an "Invoice No." box (told to the customer in the courier message) */
+  invoiceNoField?: boolean;
+}> = ({ order, canAct, onSaved, invoiceNoField = false }) => {
   const d = order.dispatch;
+  // typed by the dispatch department (not filled in automatically)
+  const [invoiceNo, setInvoiceNo] = useState('');
   const [tracking, setTracking] = useState('');
   const [courier, setCourier] = useState('');
   const [date, setDate] = useState(todayLocal());
@@ -32,10 +36,11 @@ export const DispatchPanel: React.FC<{
     e.preventDefault();
     if (!tracking.trim()) return setErr('Enter the tracking number.');
     if (!courier.trim()) return setErr('Enter the courier / transport name.');
+    if (invoiceNoField && !invoiceNo.trim()) return setErr('Enter the invoice number.');
     setBusy(true);
     setErr('');
     try {
-      const updated = await salesService.completeDispatch(order.id, { tracking_no: tracking, courier, note, date });
+      const updated = await salesService.completeDispatch(order.id, { tracking_no: tracking, courier, note, date, ...(invoiceNoField ? { invoice_no: invoiceNo.trim() } : {}) });
       onSaved(updated);
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : 'Could not save the dispatch details.');
@@ -56,6 +61,12 @@ export const DispatchPanel: React.FC<{
         </div>
         {!self && (
           <div className="mt-2 grid grid-cols-1 sm:grid-cols-3 gap-x-6 gap-y-1.5 text-gray-700">
+            {d.invoice_no && (
+              <div>
+                <div className="text-[11px] text-gray-500">Invoice No.</div>
+                <div className="font-semibold text-gray-900">{d.invoice_no}</div>
+              </div>
+            )}
             <div>
               <div className="text-[11px] text-gray-500">Courier / Transport</div>
               <div className="font-semibold text-gray-900">{d.courier || '—'}</div>
@@ -102,7 +113,15 @@ export const DispatchPanel: React.FC<{
       {!canAct ? (
         <p className="mt-1 text-gray-600">The dispatch department will add the courier / transport and tracking details here.</p>
       ) : (
-        <form onSubmit={submit} className="mt-3 grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+        <form onSubmit={submit} className={`mt-3 grid grid-cols-1 ${invoiceNoField ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} gap-3 items-end`}>
+          {invoiceNoField && (
+            <div>
+              <label className={label}>
+                Invoice No. <span className="text-rose-500">*</span>
+              </label>
+              <input className={input} value={invoiceNo} onChange={(e) => setInvoiceNo(e.target.value)} placeholder="Invoice no. for the customer" />
+            </div>
+          )}
           <div>
             <label className={label}>
               Tracking No. <span className="text-rose-500">*</span>
@@ -123,7 +142,7 @@ export const DispatchPanel: React.FC<{
             <label className={label}>Note</label>
             <input className={input} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Vehicle no., boxes… (optional)" />
           </div>
-          <div className="sm:col-span-4 flex flex-wrap items-center gap-3">
+          <div className={`${invoiceNoField ? 'sm:col-span-5' : 'sm:col-span-4'} flex flex-wrap items-center gap-3`}>
             <button
               type="submit"
               disabled={busy}

@@ -59,7 +59,7 @@ import type {
   CrmConfig,
 } from '../../types/crm';
 import { officeService } from '../../services/officeService';
-import { roleService, DEFAULT_ROLE_PERMISSIONS, purchasePermission, purchaseSections, canSeeAnyPurchase, PURCHASE_SECTIONS } from '../../services/roleService';
+import { roleService, DEFAULT_ROLE_PERMISSIONS, purchasePermission, purchaseSections, canSeeAnyPurchase, PURCHASE_SECTIONS, DASHBOARD_SECTIONS } from '../../services/roleService';
 import { settingsService } from '../../services/settingsService';
 import { LeadSettingsPanel } from './LeadSettingsPanel';
 import { CustomerSettingsPanel } from './CustomerSettingsPanel';
@@ -95,6 +95,14 @@ interface SettingsViewProps {
   onToggleCard?: (key: keyof DashboardCardsConfig) => void;
   onResetDefaults?: () => void;
   isSaving?: boolean;
+  /** company flag `dashboard_roles`: shows the "Dashboard sections" choice inside the role editor */
+  dashboardRolesEnabled?: boolean;
+  /** flag `templates_module`: shows the "Templates" right in Roles */
+  templatesModuleEnabled?: boolean;
+  /** flag `multi_warehouse`: shows the "Warehouses" right in Roles */
+  warehousesEnabled?: boolean;
+  /** flag `dispatch_notify`: courier / tracking placeholders in Invoice templates */
+  dispatchNotifyEnabled?: boolean;
 }
 
 const AVAILABLE_COLUMNS = [
@@ -228,6 +236,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onToggleCard: _onToggleCard,
   onResetDefaults: _onResetDefaults,
   isSaving: _isSaving = false,
+  dashboardRolesEnabled = false,
+  templatesModuleEnabled = false,
+  warehousesEnabled = false,
+  dispatchNotifyEnabled = false,
   onCrmConfigChanged,
   crmConfig = DEFAULT_CONFIG,
   currentUserEmail = '',
@@ -950,7 +962,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     return Array.from(
       new Set([
         'ADMIN ADMIN',
-        'JITESHBHAI VASANIYA',
         '-',
         ...users
           .filter((u) => !editingUser || u.id !== editingUser.id)
@@ -2289,7 +2300,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           {activeTab === 'expense_settings' && <ExpenseSettingsPanel />}
           {activeTab === 'form_builder' && <FormBuilderPanel />}
           {activeTab === 'pms' && <PerformanceSettingsPanel config={crmConfig} />}
-          {activeTab === 'templates' && <TemplatesPanel />}
+          {activeTab === 'templates' && <TemplatesPanel dispatchTags={dispatchNotifyEnabled} />}
           {activeTab === 'backup' && <DataBackupPanel />}
           {activeTab === 'billing' && <BillingPanel />}
 
@@ -3082,6 +3093,120 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         </span>
                       </label>
                     </div>
+
+                    {/* Warehouses (company flag `multi_warehouse`): View / Add / Edit / Delete */}
+                    {warehousesEnabled && (
+                      <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                        <label className="flex items-center space-x-3 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={!!formRolePermissions.warehouses?.enabled}
+                            onChange={(e) =>
+                              setFormRolePermissions({
+                                ...formRolePermissions,
+                                warehouses: e.target.checked
+                                  ? { ...formRolePermissions.warehouses, enabled: true }
+                                  : { enabled: false, add: false, edit: false, delete: false },
+                              })
+                            }
+                            className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
+                          />
+                          <span>
+                            <span className="block text-xs font-semibold text-gray-800">Warehouses</span>
+                            <span className="block text-[11px] text-gray-500">
+                              Opens Purchase → Warehouses. Add = new warehouse / stock transfer · Edit = rename / edit a transfer · Delete
+                            </span>
+                          </span>
+                        </label>
+                        <div className="flex items-center space-x-7 pl-7 sm:pl-0">
+                          {(['add', 'edit', 'delete'] as const).map((k) => (
+                            <PermSwitch
+                              key={k}
+                              label={k === 'add' ? 'Add' : k === 'edit' ? 'Edit' : 'Delete'}
+                              checked={!!formRolePermissions.warehouses?.[k]}
+                              onChange={(v) =>
+                                setFormRolePermissions({
+                                  ...formRolePermissions,
+                                  warehouses: { ...formRolePermissions.warehouses, enabled: v ? true : !!formRolePermissions.warehouses?.enabled, [k]: v },
+                                })
+                              }
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Templates module in the sidebar (company flag `templates_module`) */}
+                    {templatesModuleEnabled && (
+                      <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xs">
+                        <label className="flex items-center space-x-3 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={!!formRolePermissions.templates?.enabled}
+                            onChange={(e) =>
+                              setFormRolePermissions({
+                                ...formRolePermissions,
+                                templates: e.target.checked
+                                  ? { ...formRolePermissions.templates, enabled: true }
+                                  : { enabled: false, add: false, edit: false, delete: false },
+                              })
+                            }
+                            className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
+                          />
+                          <span>
+                            <span className="block text-xs font-semibold text-gray-800">Templates</span>
+                            <span className="block text-[11px] text-gray-500">
+                              Shows the Templates module in the sidebar. Everyone sees all templates; Edit / Delete work on the templates the person created (Admin: all)
+                            </span>
+                          </span>
+                        </label>
+                        <div className="flex items-center space-x-7 pl-7 sm:pl-0">
+                          {(['add', 'edit', 'delete'] as const).map((k) => (
+                            <PermSwitch
+                              key={k}
+                              label={k === 'add' ? 'Add' : k === 'edit' ? 'Edit' : 'Delete'}
+                              checked={!!formRolePermissions.templates?.[k]}
+                              onChange={(v) =>
+                                setFormRolePermissions({
+                                  ...formRolePermissions,
+                                  templates: { ...formRolePermissions.templates, enabled: v ? true : !!formRolePermissions.templates?.enabled, [k]: v },
+                                })
+                              }
+                            />
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Dashboard sections this role sees (company flag `dashboard_roles`) */}
+                    {dashboardRolesEnabled && (
+                      <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 shadow-xs space-y-2">
+                        <div>
+                          <span className="block text-xs font-semibold text-gray-800">Dashboard sections</span>
+                          <span className="block text-[11px] text-gray-500">
+                            Choose what users with this role see on their Dashboard. Untick to hide.
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5">
+                          {DASHBOARD_SECTIONS.map((s) => (
+                            <label key={s.id} className="flex items-center space-x-2 cursor-pointer select-none">
+                              <input
+                                type="checkbox"
+                                checked={formRolePermissions.dashboard?.[s.id] !== false}
+                                onChange={(e) =>
+                                  setFormRolePermissions({
+                                    ...formRolePermissions,
+                                    dashboard: { ...formRolePermissions.dashboard, [s.id]: e.target.checked },
+                                  })
+                                }
+                                className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
+                              />
+                              <span className="text-xs text-gray-800">{s.label}</span>
+                            </label>
+                          ))}
+                        </div>
+                      </div>
+                    )}
 
                     {/* Purchase: View / Add / Edit / Delete for each part */}
                     {(() => {

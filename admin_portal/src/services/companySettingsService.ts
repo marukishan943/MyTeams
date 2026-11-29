@@ -1,10 +1,21 @@
 import { supabase } from '../lib/supabase';
 import type { ModuleVisibilityConfig, DashboardCardsConfig } from '../types/crm';
+import type { BrandTheme } from '../lib/applyBrandTheme';
 
 export const companySettingsService = {
   async fetchSettings(): Promise<{
     modules?: ModuleVisibilityConfig;
     cards?: DashboardCardsConfig;
+    /** per-company feature flags; missing / null = every flag off */
+    featureFlags?: Record<string, boolean>;
+    /** per-company brand colours; missing / null = default look */
+    theme?: BrandTheme;
+    /** per-company "Optional Phone" switch (Settings → Customer Settings) */
+    optionalPhone?: boolean;
+    /** optional per-company automatic follow-up rules (flag `auto_followups`); missing = the app's defaults */
+    followupRules?: unknown;
+    /** "Contacts Duplicate" (Settings → Customer Settings): true = the same mobile number may be used again */
+    contactsDuplicate?: boolean;
   } | null> {
     // 1. Try company_settings table if it exists
     try {
@@ -18,6 +29,11 @@ export const companySettingsService = {
         return {
           modules: data.enabled_modules as ModuleVisibilityConfig | undefined,
           cards: data.dashboard_cards as DashboardCardsConfig | undefined,
+          featureFlags: (data.feature_flags as Record<string, boolean> | null) ?? undefined,
+          theme: (data.theme as BrandTheme | null) ?? undefined,
+          optionalPhone: (data.customer_settings as { optional_phone?: boolean } | null)?.optional_phone === true,
+          followupRules: (data as Record<string, unknown>).followup_rules ?? undefined,
+          contactsDuplicate: (data.customer_settings as { contacts_duplicate?: boolean } | null)?.contacts_duplicate === true,
         };
       }
     } catch (_) {

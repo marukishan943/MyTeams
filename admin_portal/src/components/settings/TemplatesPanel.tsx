@@ -77,6 +77,13 @@ const TAGS: Record<string, { label: string; tag: string }[]> = {
   ],
 };
 
+/** flag `dispatch_notify`: extra Invoice placeholders for the "courier details to the customer" message */
+const DISPATCH_TAGS = [
+  { label: 'Courier / Transport', tag: 'courier' },
+  { label: 'Tracking / LR No.', tag: 'trackingNo' },
+  { label: 'Dispatch Date', tag: 'dispatchDate' },
+];
+
 const inputCls =
   'w-full h-9 border border-gray-300 rounded-md px-3 text-xs bg-white focus:outline-none focus:border-[#1a237e] focus:ring-1 focus:ring-[#1a237e] disabled:bg-gray-100 disabled:text-gray-500';
 const labelCls = 'block text-xs font-semibold text-gray-700 mb-1';
@@ -148,12 +155,17 @@ function TemplateForm({
   onCancel,
   onSaved,
   hasDefault,
+  createdBy,
+  dispatchTags,
 }: {
   channel: Channel;
   initial: MessageTemplate | null;
   onCancel: () => void;
   onSaved: (t: MessageTemplate) => void;
   hasDefault: (module: Module, channel: Channel) => boolean;
+  /** set for non-admin staff in the Templates module: the new template belongs to them and is never the company Default */
+  createdBy?: string;
+  dispatchTags?: boolean;
 }) {
   const [module, setModule] = useState<Module | ''>(initial?.module || '');
   const [name, setName] = useState(initial?.name || '');
@@ -215,7 +227,8 @@ function TemplateForm({
         subject: subject.trim(),
         content: body,
         // the first template of a module becomes its Default (UpTeams keeps one default per module)
-        is_default: initial ? initial.is_default : !hasDefault(module, channel),
+        is_default: initial ? initial.is_default : createdBy ? false : !hasDefault(module, channel),
+        created_by: initial ? undefined : createdBy,
       });
       onSaved(saved);
     } catch (err) {
@@ -225,7 +238,7 @@ function TemplateForm({
     }
   };
 
-  const tags = module ? TAGS[module] || [] : [];
+  const tags = module ? [...(TAGS[module] || []), ...(dispatchTags && module === 'Invoices' ? DISPATCH_TAGS : [])] : [];
 
   return (
     <form onSubmit={submit} className="space-y-3">
@@ -321,7 +334,23 @@ function TemplateForm({
 }
 
 /* ───────────── List ───────────── */
-export const TemplatesPanel: React.FC = () => {
+/**
+ * Rights inside the sidebar "Templates" module (flag `templates_module`). Not passed in Settings → Templates (Admin, everything).
+ * ownOnly: edit / delete only the templates this person created.
+ */
+export interface TemplatesAccess {
+  add: boolean;
+  edit: boolean;
+  delete: boolean;
+  ownOnly: boolean;
+  me: string;
+}
+
+export const TemplatesPanel: React.FC<{ access?: TemplatesAccess; dispatchTags?: boolean }> = ({ access, dispatchTags }) => {
+  const mine = (t: MessageTemplate) => !!access && !!t.created_by && t.created_by.trim().toLowerCase() === access.me.trim().toLowerCase();
+  const canAdd = !access || access.add;
+  const canEdit = (t: MessageTemplate) => !access || (access.edit && (!access.ownOnly || mine(t)));
+  const canDelete = (t: MessageTemplate) => (!access ? !t.is_default : access.delete && (access.ownOnly ? mine(t) : !t.is_default));
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [channel, setChannel] = useState<Channel>('whatsapp');
   const [view, setView] = useState<{ mode: 'list' } | { mode: 'form'; initial: MessageTemplate | null }>({ mode: 'list' });
@@ -372,6 +401,8 @@ export const TemplatesPanel: React.FC = () => {
         channel={view.initial?.channel || channel}
         initial={view.initial}
         hasDefault={hasDefault}
+        createdBy={access?.ownOnly ? access.me : undefined}
+        dispatchTags={dispatchTags}
         onCancel={() => setView({ mode: 'list' })}
         onSaved={(saved) => {
           setTemplates((prev) => (prev.some((x) => x.id === saved.id) ? prev.map((x) => (x.id === saved.id ? saved : x)) : [...prev, saved]));
@@ -403,13 +434,15 @@ export const TemplatesPanel: React.FC = () => {
               </button>
             ))}
           </div>
-          <button
-            type="button"
-            onClick={() => setView({ mode: 'form', initial: null })}
-            className="mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#283593] text-white rounded-md font-semibold cursor-pointer"
-          >
-            <Plus className="w-3.5 h-3.5" /> Add {channel === 'whatsapp' ? 'Whatsapp' : 'Email'} Template
-          </button>
+          {canAdd && (
+            <button
+              type="button"
+              onClick={() => setView({ mode: 'form', initial: null })}
+              className="mb-2 inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#283593] text-white rounded-md font-semibold cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add {channel === 'whatsapp' ? 'Whatsapp' : 'Email'} Template
+            </button>
+          )}
         </div>
 
         <div className="overflow-x-auto">
@@ -420,13 +453,14 @@ export const TemplatesPanel: React.FC = () => {
                 <th className="px-4 py-2.5 font-semibold">Subject</th>
                 <th className="px-4 py-2.5 font-semibold">Event</th>
                 <th className="px-4 py-2.5 font-semibold">Module</th>
+                {access && <th className="px-4 py-2.5 font-semibold">Created By</th>}
                 <th className="px-4 py-2.5 font-semibold text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
               {pageRows.length === 0 && (
                 <tr>
-                  <td colSpan={5} className="text-center text-gray-400 py-8">No records found</td>
+                  <td colSpan={access ? 6 : 5} className="text-center text-gray-400 py-8">No records found</td>
                 </tr>
               )}
               {pageRows.map((t) => (
@@ -440,7 +474,9 @@ export const TemplatesPanel: React.FC = () => {
                   <td className="px-4 py-2.5">
                     <span className="border border-[#3949ab] text-gray-800 font-semibold px-1.5 py-0.5 rounded text-[11px] whitespace-nowrap">{t.module}</span>
                   </td>
+                  {access && <td className="px-4 py-2.5 text-gray-700">{t.created_by || 'Company'}</td>}
                   <td className="px-4 py-2.5 text-right relative">
+                    {canEdit(t) || canDelete(t) ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -451,8 +487,12 @@ export const TemplatesPanel: React.FC = () => {
                     >
                       ...
                     </button>
+                    ) : (
+                      <span className="text-gray-300" title="Only the person who created it can change it">—</span>
+                    )}
                     {menuId === t.id && (
                       <div className="absolute right-4 top-9 z-30 w-32 bg-white rounded-md shadow-xl border border-gray-200 py-1 text-left">
+                        {canEdit(t) && (
                         <button
                           type="button"
                           onClick={() => setView({ mode: 'form', initial: t })}
@@ -460,7 +500,8 @@ export const TemplatesPanel: React.FC = () => {
                         >
                           <Pencil className="w-3.5 h-3.5" /> Edit
                         </button>
-                        {!t.is_default && (
+                        )}
+                        {canDelete(t) && (
                           <button
                             type="button"
                             onClick={() => remove(t)}

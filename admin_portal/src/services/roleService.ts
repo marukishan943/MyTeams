@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import type { AppRole, ModuleVisibilityConfig, PurchaseActions, PurchaseSection, RoleModulePermission, RolePermissions } from '../types/crm';
+import type { AppRole, DashboardSectionKey, ModuleVisibilityConfig, PurchaseActions, PurchaseSection, RoleModulePermission, RolePermissions } from '../types/crm';
 
 export const DEFAULT_ROLE_PERMISSIONS: Record<string, RolePermissions> = {
   admin: {
@@ -81,6 +81,18 @@ export function findRolePermissions(roles: AppRole[], roleName?: string, fallbac
 export function purchasePermission(p: RolePermissions, level: 'admin' | 'manager' | 'staff') {
   return p.purchases || DEFAULT_ROLE_PERMISSIONS[level].purchases || { enabled: false };
 }
+
+/** Dashboard sections a role can be allowed / not allowed to see (Settings → Roles, flag `dashboard_roles`). */
+export const DASHBOARD_SECTIONS: { id: DashboardSectionKey; label: string }[] = [
+  { id: 'actions', label: 'Quick actions (Add Lead, Add Customer, Create Invoice…)' },
+  { id: 'dispatch', label: 'Dispatch box' },
+  { id: 'performance', label: 'Monthly target & top clients / products' },
+  { id: 'kpiLeads', label: 'Total Leads card' },
+  { id: 'kpiCustomers', label: 'Customers card' },
+  { id: 'kpiInvoiced', label: 'Total Invoiced card' },
+  { id: 'kpiOrders', label: 'Orders Pipeline card' },
+  { id: 'stock', label: 'Current Stock table' },
+];
 
 export const PURCHASE_SECTIONS: { id: PurchaseSection; label: string }[] = [
   { id: 'vendors', label: 'Vendors' },

@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Building2, Paperclip, Plus, Trash2, X } from 'lucide-react';
-import type { BillAttachment, InventoryItem, OrderItem, PurchaseBill, PurchaseItem, Vendor } from '../../types/crm';
+import type { BillAttachment, InventoryItem, OrderItem, PurchaseBill, PurchaseItem, Vendor, Warehouse } from '../../types/crm';
 import { purchaseService, purLabel, venLabel } from '../../services/purchaseService';
 import { calcLine, calcTotals, fmtINR } from '../sales/salesUtils';
 import { Dialog, SearchPicker, btnPrimary, btnSecondary, inputCls, labelCls, today } from './purchaseUi';
@@ -29,8 +29,11 @@ export const PurchaseBillFormModal: React.FC<{
   onClose: () => void;
   onSaved: (b: PurchaseBill) => void;
   onAddVendor?: () => void;
-}> = ({ bill, vendors, bills, inventory, staffList, currentUserName, defaultVendorId, onClose, onSaved, onAddVendor }) => {
+  /** flag `multi_warehouse`: asks which warehouse the stock comes into */
+  warehouses?: Warehouse[];
+}> = ({ bill, vendors, bills, inventory, staffList, currentUserName, defaultVendorId, onClose, onSaved, onAddVendor, warehouses }) => {
   const [vendorId, setVendorId] = useState(bill?.vendor_id || defaultVendorId || '');
+  const [warehouseId, setWarehouseId] = useState(bill?.warehouse_id || warehouses?.find((w) => w.is_default)?.id || warehouses?.[0]?.id || '');
   const [vendorBillNo, setVendorBillNo] = useState(bill?.vendor_bill_no || '');
   const [billDate, setBillDate] = useState(bill?.bill_date || today());
   const [dueDate, setDueDate] = useState(bill?.due_date || '');
@@ -118,6 +121,7 @@ export const PurchaseBillFormModal: React.FC<{
           note,
           staff_name: staff,
           created_by_name: currentUserName,
+          ...(warehouses ? { warehouse_id: warehouseId || null } : {}),
         },
         bill?.id
       );
@@ -171,6 +175,21 @@ export const PurchaseBillFormModal: React.FC<{
           <input type="date" className={inputCls} value={dueDate || ''} onChange={(e) => setDueDate(e.target.value)} />
         </div>
       </div>
+
+      {warehouses && (
+        <div className="mt-3 max-w-xs">
+          <label className={labelCls}>Stock inward in warehouse *</label>
+          <select className={inputCls} value={warehouseId} onChange={(e) => setWarehouseId(e.target.value)}>
+            {warehouses
+              .filter((w) => w.is_active || w.id === warehouseId)
+              .map((w) => (
+                <option key={w.id} value={w.id}>
+                  {w.name}
+                </option>
+              ))}
+          </select>
+        </div>
+      )}
 
       {/* ── items ── */}
       <div className="mt-4 border border-gray-200 rounded-lg overflow-x-auto">

@@ -7,21 +7,33 @@ const ORDER_COLUMNS =
   'taxable_amount,total_tax,discount_type,discount_value,total_discount,round_off,round_off_amount,total_amount,' +
   'payment_amount,payment_status,public_link,custom_fields,created_by_name,upteams_id,dispatch,items,created_at,updated_at';
 
-const asOrder = (r: SalesOrder): SalesOrder => ({ ...r, items: Array.isArray(r.items) ? r.items : [] });
+// multiple warehouses (flag `multi_warehouse`): each invoice also carries its warehouse. Databases without the
+// warehouse_id column (supabase_schema_warehouses.sql not run) fall back to the old column list.
+let warehouseColumn: 'unknown' | 'yes' | 'no' = 'unknown';
+
+const asOrder =(r: SalesOrder): SalesOrder => ({ ...r, items: Array.isArray(r.items) ? r.items : [] });
 
 export const salesService = {
   async fetchOrders(type?: 'order' | 'invoice' | 'proforma_invoice'): Promise<SalesOrder[]> {
     let data: SalesOrder[];
-    try {
-      data = await fetchAllRows<SalesOrder>((from, to) => {
-        let query = supabase
-          .from('lead_orders')
-          .select(ORDER_COLUMNS)
-          .order('date', { ascending: false })
-          .order('created_at', { ascending: false });
+    const load = (cols: string) =>
+      fetchAllRows<SalesOrder>((from, to) => {
+        let query = supabase.from('lead_orders').select(cols).order('date', { ascending: false }).order('created_at', { ascending: false });
         if (type) query = query.eq('type', type);
         return query.range(from, to) as unknown as PromiseLike<{ data: SalesOrder[] | null; error: unknown }>;
       });
+    try {
+      if (warehouseColumn === 'no') data = await load(ORDER_COLUMNS);
+      else {
+        try {
+          data = await load(`${ORDER_COLUMNS},warehouse_id`);
+          warehouseColumn = 'yes';
+        } catch (e) {
+          if (!/warehouse_id/i.test(String((e as { message?: string })?.message || e))) throw e;
+          warehouseColumn = 'no';
+          data = await load(ORDER_COLUMNS);
+        }
+      }
     } catch (error) {
       console.error('Error fetching sales orders:', error);
       throw error;
@@ -96,7 +108,8 @@ export const salesService = {
   async convertToInvoice(
     pfi: SalesOrder,
     invoicePrefix = 'INV-',
-    dispatch: DispatchInfo | null = null
+    dispatch: DispatchInfo | null = null,
+    warehouseId?: string
   ): Promise<{ invoice: SalesOrder; proforma: SalesOrder }> {
     const today = new Date().toISOString().split('T')[0];
     const invoice = await this.createOrder({
@@ -125,6 +138,7 @@ export const salesService = {
       payment_status: 'unpaid',
       created_by_name: pfi.created_by_name || '',
       ...(dispatch ? { dispatch } : {}),
+      ...(warehouseId ? { warehouse_id: warehouseId } : {}),
     });
     const proforma = await this.updateOrder(pfi.id, { status: 'converted' });
     return { invoice, proforma };
@@ -150,6 +164,16 @@ export const salesService = {
     }[];
   },
 
+  /**
+   * Flag `dispatch_notify`: the courier details were sent to the customer. Saved through a database function, because
+   * a salesman may only update his own invoices and the dispatch department none. Returns the invoice's new dispatch info.
+   */
+  async markCustomerNotified(order: SalesOrder, by: string): Promise<DispatchInfo> {
+    const { data, error } = await supabase.rpc('dispatch_mark_notified', { p_order: order.id, p_by: by, p_notified: true });
+    if (error) throw new Error(error.message);
+    return ((data as SalesOrder)?.dispatch || { ...order.dispatch!, customer_notified_at: new Date().toISOString(), customer_notified_by: by }) as DispatchInfo;
+  },
+
   /** Dispatch department: invoices sent to dispatch (+ the customers they need). The database checks the Dispatch right. */
   async fetchDispatchQueue(): Promise<{ orders: SalesOrder[]; customers: Customer[] }> {
     const { data, error } = await supabase.rpc('dispatch_queue');
@@ -159,11 +183,14 @@ export const salesService = {
   },
 
   /** Dispatch department / Admin: tracking number + courier / transport → the invoice shows "Dispatch Done". */
-  async completeDispatch(orderId: string, input: { tracking_no: string; courier: string; note?: string; date?: string }): Promise<SalesOrder> {
-    const { data, error } = await supabase.rpc('dispatch_complete', {
+  async completeDispatch(orderId: string, input: { tracking_no: string; courier: string; note?: string; date?: string; invoice_no?: string }): Promise<SalesOrder> {
+    // invoice_no is only sent by companies with flag `dispatch_notify` (it uses the wrapper function that also saves it)
+    const withInvoiceNo = input.invoice_no !== undefined;
+    const { data, error } = await supabase.rpc(withInvoiceNo ? 'dispatch_complete_notify' : 'dispatch_complete', {
       p_order: orderId,
       p_tracking: input.tracking_no,
       p_courier: input.courier,
+      ...(withInvoiceNo ? { p_invoice_no: input.invoice_no } : {}),
       p_note: input.note || null,
       ...(input.date ? { p_date: input.date } : {}),
     });

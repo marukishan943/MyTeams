@@ -16,6 +16,8 @@ const TYPE_LABEL: Record<LedgerRow['doc_type'], string> = {
   sample: 'Sample',
   wastage: 'Wastage',
   correction: 'Correction',
+  transfer_in: 'Transfer In',
+  transfer_out: 'Transfer Out',
 };
 
 const fmtQty = (n: number) => Number(n || 0).toLocaleString('en-IN', { maximumFractionDigits: 3 });

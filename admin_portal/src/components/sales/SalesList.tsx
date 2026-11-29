@@ -65,6 +65,8 @@ interface SalesListProps {
   onUpdateStatus?: (id: string, newStatus: SalesOrder['status']) => Promise<void>;
   onRefresh?: () => void;
   staffList?: string[];
+  /** false hides "Download All" (flag `admin_only_download`: only the Admin may download); default shown */
+  canDownloadAll?: boolean;
 }
 
 type SubTab = 'proforma_invoice' | 'invoice' | 'payments';
@@ -317,6 +319,7 @@ export const SalesList: React.FC<SalesListProps> = ({
   canDelete = false,
   onRefresh,
   staffList = [],
+  canDownloadAll = true,
 }) => {
   const company = useCompany();
   const [subTab, setSubTab] = useState<SubTab>('proforma_invoice');
@@ -559,14 +562,16 @@ export const SalesList: React.FC<SalesListProps> = ({
             <span className="text-base font-bold text-gray-900 tracking-tight">{subTitle}</span>
           </div>
 
-          <button
-            onClick={handleDownloadAll}
-            title={`Download ${subTitle} in Excel format`}
-            className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-            <span>Download All</span>
-          </button>
+          {canDownloadAll && (
+            <button
+              onClick={handleDownloadAll}
+              title={`Download ${subTitle} in Excel format`}
+              className="flex items-center gap-1.5 px-3 py-1.5 bg-[#1a237e] hover:bg-[#151c65] text-white rounded text-xs font-semibold shadow-2xs transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Download All</span>
+            </button>
+          )}
 
           <div className="relative min-w-44 flex-1 sm:max-w-xs">
             <input

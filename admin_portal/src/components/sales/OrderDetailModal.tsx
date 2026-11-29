@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { X, Download, Edit2, Share2, Ban, Trash2, CreditCard, User, Mail, MoreHorizontal, Check, MessageCircle, Link2, Truck, PackageCheck } from 'lucide-react';
-import type { Customer, Lead, SalesOrder } from '../../types/crm';
+import type { Customer, Lead, SalesOrder, Warehouse } from '../../types/crm';
 import { salesService } from '../../services/salesService';
 import { supabase } from '../../lib/supabase';
 import {
@@ -62,6 +62,10 @@ interface OrderDetailModalProps {
   onUpdateStatus?: (id: string, newStatus: SalesOrder['status']) => Promise<void>;
   /** Dispatch department / Admin: may enter the courier + tracking details */
   canDispatch?: boolean;
+  /** flag `multi_warehouse`: shows which warehouse an invoice is dispatched from */
+  warehouses?: Warehouse[];
+  /** flag `dispatch_notify`: the dispatch form asks for the invoice number to tell the customer */
+  invoiceNoField?: boolean;
   /** an invoice the user may only dispatch (not edit): hides Edit and the actions menu */
   restricted?: boolean;
   onDispatchSaved?: (updated: SalesOrder) => void;
@@ -88,6 +92,8 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
   paymentsVersion = 0,
   onUpdateStatus,
   canDispatch = false,
+  warehouses,
+  invoiceNoField,
   restricted = false,
   onDispatchSaved,
   onSetDispatch,
@@ -359,7 +365,13 @@ export const OrderDetailModal: React.FC<OrderDetailModalProps> = ({
           {tab === 'doc' ? (
             /* ── Document view: the same bill as the PDF / image (UpTeams layout) ── */
             <div className="space-y-3">
-              <DispatchPanel order={order} canAct={canDispatch} onSaved={(u) => onDispatchSaved?.(u)} />
+              {warehouses && isInvoice && (
+                <div className="text-xs text-gray-600 flex items-center gap-1.5">
+                  <Truck className="w-3.5 h-3.5 text-[#1a237e]" /> Dispatch from warehouse:{' '}
+                  <b className="text-gray-900">{warehouses.find((w) => w.id === order.warehouse_id)?.name || warehouses.find((w) => w.is_default)?.name || '—'}</b>
+                </div>
+              )}
+              <DispatchPanel order={order} canAct={canDispatch} onSaved={(u) => onDispatchSaved?.(u)} invoiceNoField={invoiceNoField} />
               <div className="bg-white rounded-lg border border-gray-200 shadow-xs overflow-x-auto">
                 <style>{BILL_CSS}</style>
                 {/* full A4 width, centred; scrolls sideways on small screens instead of squeezing */}

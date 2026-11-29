@@ -25,6 +25,15 @@ interface Props {
   canPickStaff: boolean;
   /** payments (for "collected" in the monthly report) */
   payments?: PaymentRecord[];
+  /** hides the target / performance card (flag `task_manager` dashboard); Top 10 clients & products stay */
+  hideTargets?: boolean;
+  /** make the Top 10 rows clickable (flag `task_manager` dashboard) */
+  onPickClient?: (name: string) => void;
+  onPickProduct?: (name: string) => void;
+  /** a third card beside Top 10 clients / products (the arranged dashboard shows Leads by Stage there) */
+  extraTopCard?: React.ReactNode;
+  /** leaves out the Top 10 block (the arranged dashboard shows it separately, with its own Staff + period filter) */
+  hideTop?: boolean;
 }
 
 const inr = (v: number) => `₹${Math.round(v).toLocaleString('en-IN')}`;
@@ -246,6 +255,7 @@ export function TopList({
   empty,
   animKey,
   color,
+  onPick,
 }: {
   title: string;
   icon: React.ReactNode;
@@ -253,6 +263,8 @@ export function TopList({
   empty: string;
   animKey: string;
   color: string;
+  /** makes a row clickable (flag `task_manager` dashboard) */
+  onPick?: (name: string) => void;
 }) {
   const grow = useGrow(animKey);
   const max = Math.max(1, ...rows.map((r) => r.amount));
@@ -279,7 +291,11 @@ export function TopList({
                 >
                   {i + 1}
                 </span>
-                <span className="font-semibold text-gray-800 truncate flex-1" title={r.name}>{r.name}</span>
+                {onPick ? (
+                  <button type="button" onClick={() => onPick(r.name)} className="font-semibold text-gray-800 truncate flex-1 text-left hover:text-[#1a237e] hover:underline cursor-pointer" title={r.name}>{r.name}</button>
+                ) : (
+                  <span className="font-semibold text-gray-800 truncate flex-1" title={r.name}>{r.name}</span>
+                )}
                 <span className="font-bold text-gray-900 tabular-nums">{inr(r.amount)}</span>
               </div>
               <div className="flex items-center gap-2 mt-1 pl-7">
@@ -459,7 +475,7 @@ function TeamTable({
 }
 
 /* ───────────── main ───────────── */
-export const StaffPerformance: React.FC<Props> = ({ orders, customers, leads, staffList, currentUserName, canPickStaff, payments = [] }) => {
+export const StaffPerformance: React.FC<Props> = ({ orders, customers, leads, staffList, currentUserName, canPickStaff, payments = [], hideTargets = false, onPickClient, onPickProduct, extraTopCard, hideTop = false }) => {
   const [reportBusy, setReportBusy] = useState('');
   const [plans, setPlans] = useState<TargetPlan[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -667,6 +683,7 @@ export const StaffPerformance: React.FC<Props> = ({ orders, customers, leads, st
 
   return (
     <div className="space-y-4">
+      {!hideTargets && (
       <div className="bg-white rounded-xl border border-gray-200 shadow-2xs p-4">
         <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <div>
@@ -799,12 +816,14 @@ export const StaffPerformance: React.FC<Props> = ({ orders, customers, leads, st
           </div>
         )}
       </div>
+      )}
 
       {/* Top 10 */}
+      {!hideTop && (<>
       <div className="text-xs text-gray-500">
         Top clients &amp; products · <b className="text-gray-700">{isAll ? 'All Staff' : staff}</b> · <b className="text-gray-700">{rLabel}</b>
       </div>
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className={`grid grid-cols-1 gap-4 ${extraTopCard ? 'lg:grid-cols-3' : 'lg:grid-cols-2'}`}>
         <TopList
           title="Top 10 Clients"
           icon={<Users className="w-4 h-4 text-[#3949ab]" />}
@@ -812,6 +831,7 @@ export const StaffPerformance: React.FC<Props> = ({ orders, customers, leads, st
           empty={`No invoices for ${who} in ${rLabel}.`}
           animKey={`c-${animKey}`}
           color="linear-gradient(90deg,#3949ab,#7c4dff)"
+          onPick={onPickClient}
         />
         <TopList
           title="Top 10 Products"
@@ -820,8 +840,11 @@ export const StaffPerformance: React.FC<Props> = ({ orders, customers, leads, st
           empty={`No products sold by ${who} in ${rLabel}.`}
           animKey={`p-${animKey}`}
           color="linear-gradient(90deg,#059669,#34d399)"
+          onPick={onPickProduct}
         />
+        {extraTopCard}
       </div>
+      </>)}
     </div>
   );
 };

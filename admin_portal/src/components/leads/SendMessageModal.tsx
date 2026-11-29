@@ -17,6 +17,8 @@ export interface MessageTarget {
   stage?: string;
   amount?: string | number;
   link?: string;
+  /** extra template variables, e.g. courier / trackingNo / dispatchDate for the dispatch message */
+  extra?: Record<string, string>;
 }
 
 interface SendMessageModalProps {
@@ -25,6 +27,12 @@ interface SendMessageModalProps {
   channel: 'whatsapp' | 'email';
   module: MessageTemplate['module'];
   target: MessageTarget | null;
+  /** pre-selects the template with this name (Settings → Templates), if the company has one */
+  preferTemplate?: string;
+  /** used as that template when the company has none with the preferred name */
+  fallbackContent?: string;
+  /** called after the message has been opened in WhatsApp / mail */
+  onSent?: () => void;
 }
 
 function brandName(): string {
@@ -58,10 +66,11 @@ export function templateVariables(t: MessageTarget): Record<string, string> {
     amount: t.amount != null ? String(t.amount) : '',
     total: t.amount != null ? String(t.amount) : '',
     link: t.link || '',
+    ...(t.extra || {}),
   };
 }
 
-export const SendMessageModal: React.FC<SendMessageModalProps> = ({ isOpen, onClose, channel, module, target }) => {
+export const SendMessageModal: React.FC<SendMessageModalProps> = ({ isOpen, onClose, channel, module, target, preferTemplate, fallbackContent, onSent }) => {
   const [templates, setTemplates] = useState<MessageTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
   const [subject, setSubject] = useState('');
@@ -76,12 +85,18 @@ export const SendMessageModal: React.FC<SendMessageModalProps> = ({ isOpen, onCl
     setAttachment(null);
     setUploadError('');
     templateService.fetchTemplates().then(() => {
-      const list = templateService.getTemplates(module, channel);
+      let list = templateService.getTemplates(module, channel);
+      const wanted = preferTemplate ? list.find((t) => t.name.trim().toLowerCase() === preferTemplate.trim().toLowerCase()) : undefined;
+      if (preferTemplate && !wanted && fallbackContent) {
+        // the company has no template of that name yet: offer the built-in one (it can be made in Settings → Templates)
+        list = [{ id: '__fallback', name: preferTemplate, module, channel, content: fallbackContent, is_default: false }, ...list];
+      }
       setTemplates(list);
-      const def = list.find((t) => t.is_default) || list[0];
+      const def = (preferTemplate && list.find((t) => t.name.trim().toLowerCase() === preferTemplate.trim().toLowerCase())) || list.find((t) => t.is_default) || list[0];
       setTemplateId(def?.id || '');
     });
-  }, [isOpen, module, channel]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, module, channel, preferTemplate]);
 
   const selected = useMemo(() => templates.find((t) => t.id === templateId), [templates, templateId]);
 
@@ -134,6 +149,7 @@ export const SendMessageModal: React.FC<SendMessageModalProps> = ({ isOpen, onCl
       }
       window.location.href = templateService.getMailtoUrl(target.email, subject, finalBody);
     }
+    onSent?.();
     onClose();
   };
 

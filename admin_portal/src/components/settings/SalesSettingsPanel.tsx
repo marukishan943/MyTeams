@@ -22,9 +22,11 @@ interface Product {
   description: string;
   image_url?: string;
   order_no?: number;
+  /** low stock level: the dashboard warns when the stock is at or below this number (0 = no warning) */
+  min_stock?: number;
 }
 
-const blankProduct: Product = { name: '', category: '', unit: '', rate: 0, tax_percent: 18, hsn_code: '', description: '', image_url: '' };
+const blankProduct: Product = { name: '', category: '', unit: '', rate: 0, tax_percent: 18, hsn_code: '', description: '', image_url: '', min_stock: 0 };
 
 export const SalesSettingsPanel: React.FC = () => {
   const [tab, setTab] = useState<Tab>('settings');
@@ -89,6 +91,7 @@ export const SalesSettingsPanel: React.FC = () => {
       hsn_code: editProduct.hsn_code || '',
       description: editProduct.description || '',
       image_url: editProduct.image_url || '',
+      min_stock: Math.max(0, Number(editProduct.min_stock) || 0),
       updated_at: new Date().toISOString(),
     };
     const res = editProduct.id
@@ -183,14 +186,14 @@ export const SalesSettingsPanel: React.FC = () => {
             <table className="w-full text-xs">
               <thead className="bg-[#f8fafc] text-gray-600">
                 <tr>
-                  {['Name', 'Category', 'Unit', 'Price (₹)', 'Tax', 'HSN/SAC'].map((h) => (
+                  {['Name', 'Category', 'Unit', 'Price (₹)', 'Tax', 'HSN/SAC', 'Low Stock At'].map((h) => (
                     <th key={h} className="text-left px-3 py-2.5 font-semibold">{h}</th>
                   ))}
                   <th className="w-20"></th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {products.length === 0 && <tr><td colSpan={7} className="text-center py-6 text-gray-400">No records found</td></tr>}
+                {products.length === 0 && <tr><td colSpan={8} className="text-center py-6 text-gray-400">No records found</td></tr>}
                 {products.map((p) => (
                   <tr key={p.id}>
                     <td className="px-3 py-2.5">
@@ -207,6 +210,7 @@ export const SalesSettingsPanel: React.FC = () => {
                     <td className="px-3 py-2.5">{Number(p.rate).toLocaleString('en-IN')}</td>
                     <td className="px-3 py-2.5">{p.tax_percent}%</td>
                     <td className="px-3 py-2.5 font-mono">{p.hsn_code}</td>
+                    <td className="px-3 py-2.5">{Number(p.min_stock) > 0 ? `${Number(p.min_stock).toLocaleString('en-IN')} ${p.unit || ''}` : <span className="text-gray-300">—</span>}</td>
                     <td className="px-3 py-2.5 text-right whitespace-nowrap">
                       <button onClick={() => setEditProduct(p)} className="p-1 text-[#1a237e] hover:bg-gray-100 rounded cursor-pointer"><Edit2 className="w-3.5 h-3.5" /></button>
                       <button onClick={() => deleteProduct(p)} className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
@@ -249,6 +253,19 @@ export const SalesSettingsPanel: React.FC = () => {
                   <div>
                     <label className={labelCls}>HSN/SAC</label>
                     <input className={inputCls} value={editProduct.hsn_code} onChange={(e) => setEditProduct({ ...editProduct, hsn_code: e.target.value })} />
+                  </div>
+                  <div>
+                    <label className={labelCls}>Low Stock Level</label>
+                    <input
+                      type="number"
+                      min={0}
+                      step="any"
+                      className={inputCls}
+                      value={editProduct.min_stock ?? 0}
+                      onChange={(e) => setEditProduct({ ...editProduct, min_stock: Number(e.target.value) })}
+                      placeholder="e.g. 50"
+                    />
+                    <p className="mt-1 text-[10px] text-gray-400">When the stock is this number or less, the dashboard shows a low stock warning. 0 = no warning.</p>
                   </div>
                   <div>
                     <label className={labelCls}>Image</label>

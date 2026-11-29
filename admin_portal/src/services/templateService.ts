@@ -55,6 +55,7 @@ interface TemplateRow {
   content: string;
   is_default: boolean;
   updated_at?: string;
+  created_by?: string | null;
 }
 
 const fromRow = (r: TemplateRow): MessageTemplate => ({
@@ -66,6 +67,7 @@ const fromRow = (r: TemplateRow): MessageTemplate => ({
   content: r.content,
   is_default: r.is_default,
   updated_at: r.updated_at,
+  created_by: r.created_by || undefined,
 });
 
 /** UpTeams stores rich-text (HTML) bodies; convert to plain text for WhatsApp / mailto. */
@@ -156,10 +158,12 @@ export const templateService = {
       is_default: t.is_default,
       updated_at: new Date().toISOString(),
     };
-    const res =
-      t.id && UUID_RE.test(t.id)
-        ? await supabase.from('message_templates').update(row).eq('id', t.id).select('*').single()
-        : await supabase.from('message_templates').insert([row]).select('*').single();
+    const isUpdate = !!t.id && UUID_RE.test(t.id);
+    // created_by is sent only when set (Templates module, flag `templates_module`), so companies without the
+    // supabase_schema_template_owner.sql column keep saving exactly as before
+    const res = isUpdate
+      ? await supabase.from('message_templates').update(row).eq('id', t.id as string).select('*').single()
+      : await supabase.from('message_templates').insert([t.created_by ? { ...row, created_by: t.created_by } : row]).select('*').single();
     if (res.error) throw new Error(res.error.message);
     const saved = fromRow(res.data as TemplateRow);
     // keep the local cache (used by the WhatsApp / Email send dialogs) in sync

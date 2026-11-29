@@ -45,6 +45,8 @@ export const Navbar: React.FC<NavbarProps> = ({
     switch (currentTab) {
       case 'dashboard':
         return 'Dashboard Overview';
+      case 'tasks':
+        return 'Tasks & Follow-ups';
       case 'leads':
         return 'Lead Management';
       case 'customers':

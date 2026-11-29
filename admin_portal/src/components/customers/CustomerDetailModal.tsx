@@ -30,6 +30,7 @@ import { customersService } from '../../services/customersService';
 import { SendMessageModal } from '../leads/SendMessageModal';
 
 import { confirmDialog } from '../common/confirmDialog';
+import { customerExtras } from '../../lib/extraContacts';
 interface CustomerDetailModalProps {
   customer: Customer | null;
   isOpen: boolean;
@@ -42,6 +43,8 @@ interface CustomerDetailModalProps {
   onOpenOrder?: (order: SalesOrder) => void;
   onAddOrder?: (type: SalesOrder['type'], customer: Customer) => void;
   currentUserName?: string;
+  /** flag `task_manager`: shows an "Add task" button that opens the task form for this customer */
+  onAddTask?: (customer: Customer) => void;
 }
 
 type Tab = 'customer' | 'notes' | 'sales';
@@ -80,6 +83,7 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
   orders,
   onOpenOrder,
   onAddOrder,
+  onAddTask,
   currentUserName = '',
 }) => {
   const [tab, setTab] = useState<Tab>('customer');
@@ -232,6 +236,11 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
             <button onClick={() => setMessage('email')} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-semibold cursor-pointer">
               <Mail className="w-3.5 h-3.5" /> Email
             </button>
+            {onAddTask && (
+              <button onClick={() => onAddTask(customer)} className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-gray-50 hover:bg-gray-100 text-gray-700 border border-gray-200 rounded-lg text-xs font-semibold cursor-pointer">
+                <Clock className="w-3.5 h-3.5" /> Add task
+              </button>
+            )}
             <button
               onClick={() => {
                 onClose();
@@ -306,6 +315,17 @@ export const CustomerDetailModal: React.FC<CustomerDetailModalProps> = ({
                       <a href={`mailto:${customer.email}`} className="text-[#3949ab] hover:underline">{customer.email}</a>
                     </Row>
                   )}
+                  {/* extra numbers / emails (reference only: WhatsApp and Email buttons use the main ones above) */}
+                  {customerExtras(customer).phones.map((p, i) => (
+                    <Row key={`xp${i}`} icon={<Phone className={ic} />} label={p.label ? `Phone (${p.label})` : 'Alt. Phone'}>
+                      <a href={`tel:${p.value}`} className="text-[#3949ab] hover:underline">{p.value}</a>
+                    </Row>
+                  ))}
+                  {customerExtras(customer).emails.map((m, i) => (
+                    <Row key={`xe${i}`} icon={<Mail className={ic} />} label={m.label ? `Email (${m.label})` : 'Alt. Email'}>
+                      <a href={`mailto:${m.value}`} className="text-[#3949ab] hover:underline">{m.value}</a>
+                    </Row>
+                  ))}
                   {customer.website && (
                     <Row icon={<Globe className={ic} />} label="Website">
                       <a href={/^https?:/i.test(customer.website) ? customer.website : `https://${customer.website}`} target="_blank" rel="noreferrer" className="text-[#3949ab] hover:underline">
