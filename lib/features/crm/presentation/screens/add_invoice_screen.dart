@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/crm_lists_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead.dart';
 import '../../domain/entities/lead_order.dart';
+import '../../../../core/services/role_permission_service.dart';
+import '../widgets/sales_doc_extras.dart';
 import 'add_item_screen.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -27,7 +30,7 @@ class AddInvoiceScreen extends StatefulWidget {
   State<AddInvoiceScreen> createState() => _AddInvoiceScreenState();
 }
 
-class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
+class _AddInvoiceScreenState extends State<AddInvoiceScreen> with SalesDocFormMixin {
   final _formKey = GlobalKey<FormState>();
 
   late DateTime _selectedDate;
@@ -36,18 +39,13 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
 
   final List<OrderItem> _items = [];
 
-  String _discountType = 'fixed'; // 'fixed' or 'percent'
+  String _discountType = 'fixed'; // 'fixed' (₹) or 'percentage', as on the web
   late final TextEditingController _discountController;
-  bool _roundOff = false;
+  // web: Round Off is on for every new document
+  bool _roundOff = true;
   bool _isSaving = false;
 
-  List<String> _staffList = [
-    'ADMIN ADMIN',
-    'JITESHBHAI VASANIYA',
-    'Kishan Maru',
-    'Mehul Ajagya',
-    'Sachin Chauhan',
-  ];
+  List<String> _staffList = [];
 
   Future<void> _fetchAdminUsers() async {
     try {
@@ -70,8 +68,11 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
       if (loaded.isNotEmpty && mounted) {
         setState(() {
           _staffList = loaded;
-          if (!_staffList.contains(_selectedStaff)) {
-            _selectedStaff = _staffList.first;
+          if (_selectedStaff.isEmpty) {
+            _selectedStaff = CrmListsService.defaultStaff(_staffList);
+          } else if (!_staffList.contains(_selectedStaff)) {
+            // keep the lead's / document's own staff instead of silently changing it
+            _staffList.insert(0, _selectedStaff);
           }
         });
       }
@@ -85,6 +86,13 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
   void initState() {
     super.initState();
     _fetchAdminUsers();
+    initSalesExtras(
+      (!widget.isConverting && widget.existingInvoice != null)
+          ? widget.existingInvoice!.type
+          : (widget.isProforma ? 'proforma_invoice' : 'invoice'),
+      existing: widget.existingInvoice,
+      isNew: widget.existingInvoice == null || widget.isConverting,
+    );
     if (widget.existingInvoice != null) {
       final o = widget.existingInvoice!;
       _selectedDate = o.date;
@@ -93,16 +101,15 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
       _items.addAll(o.items);
       _discountType = o.discountType;
       _discountController =
-          TextEditingController(text: o.discountValue.toStringAsFixed(0));
+          TextEditingController(text: o.discountValue == o.discountValue.roundToDouble() ? o.discountValue.toStringAsFixed(0) : '${o.discountValue}');
       _roundOff = o.roundOff;
     } else {
       _selectedDate = DateTime.now();
-      _selectedDueDate = DateTime.now().add(const Duration(days: 6));
       _selectedStaff = _staffList.contains(widget.lead.staffName)
           ? widget.lead.staffName
           : (widget.lead.staffName.isNotEmpty
               ? widget.lead.staffName
-              : _staffList.first);
+              : '');
       _discountController = TextEditingController(text: '0');
     }
   }
@@ -110,48 +117,22 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
   @override
   void dispose() {
     _discountController.dispose();
+    disposeSalesExtras();
     super.dispose();
   }
 
   // ── Calculation helpers ─────────────────────────────────────────────
-  double get _taxableAmount {
-    double sum = 0.0;
-    for (final item in _items) {
-      sum += item.taxableAmount;
-    }
-    return sum;
-  }
-
-  double get _totalDiscount {
-    final discVal = double.tryParse(_discountController.text.trim()) ?? 0.0;
-    if (_discountType == 'percent') {
-      return (_taxableAmount * discVal) / 100.0;
-    }
-    return discVal;
-  }
-
-  double get _totalTax {
-    double sum = 0.0;
-    for (final item in _items) {
-      sum += item.taxAmount;
-    }
-    return sum;
-  }
-
-  double get _calculatedTotal {
-    double sub = _taxableAmount - _totalDiscount;
-    if (sub < 0) sub = 0;
-    double total = sub + _totalTax;
-    if (_roundOff) {
-      return total.roundToDouble();
-    }
-    return total;
-  }
+  SalesTotals get _totals => SalesTotals.of(
+      _items, _discountType, double.tryParse(_discountController.text.trim()) ?? 0.0, _roundOff);
+  double get _taxableAmount => _totals.taxable;
+  double get _totalTax => _totals.tax;
+  double get _totalDiscount => _totals.totalDiscount;
+  double get _calculatedTotal => _totals.total;
 
   @override
   Widget build(BuildContext context) {
     final currencyFormat =
-        NumberFormat.currency(symbol: '₹', decimalDigits: 2);
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -186,7 +167,9 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     // Lead (Read-only)
-                    _buildLabel('Lead'),
+                    buildSalesExtrasTop(),
+                    const SizedBox(height: 20),
+                    _buildLabel((widget.existingInvoice?.customerId.isNotEmpty ?? false) && (widget.existingInvoice?.leadId.isEmpty ?? false) ? 'Customer' : 'Lead'),
                     const SizedBox(height: 4),
                     Text(
                       widget.lead.name,
@@ -290,7 +273,7 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
                     const SizedBox(height: 24),
 
                     // Reference
-                    _buildLabel('Reference'),
+                    const SalesFieldLabel('Staff', required: true),
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -557,6 +540,8 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
                     ],
                   ),
                   const SizedBox(height: 16),
+                  SalesTotalRow(label: 'Tax', value: currencyFormat.format(_totalTax)),
+                  const SizedBox(height: 16),
 
                   // Discount Field with ₹/% dropdown
                   Row(
@@ -594,7 +579,7 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
                                       child: Text('₹', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
                                     ),
                                     DropdownMenuItem(
-                                      value: 'percent',
+                                      value: 'percentage',
                                       child: Text('%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
                                     ),
                                   ],
@@ -679,13 +664,7 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
                       ),
                       const Spacer(),
                       Text(
-                        currencyFormat.format(_roundOff
-                            ? (_calculatedTotal -
-                                    (_taxableAmount -
-                                        _totalDiscount +
-                                        _totalTax))
-                                .abs()
-                            : 0),
+                        currencyFormat.format(_totals.roundOffAmount.abs()),
                         style: const TextStyle(
                           fontSize: 15,
                           fontWeight: FontWeight.w500,
@@ -725,6 +704,9 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
                 ],
               ),
             ),
+
+            // ── The company's sales fields, Notes, Terms and Conditions (same as the web form) ──
+            buildSalesExtrasBottom(),
 
             const SizedBox(height: 100),
           ],
@@ -837,10 +819,20 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
       return;
     }
 
+    if (_selectedStaff.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select the Staff.'), backgroundColor: Colors.red));
+      return;
+    }
+    final extrasError = validateSalesExtras();
+    if (extrasError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(extrasError), backgroundColor: Colors.red));
+      return;
+    }
+
     setState(() => _isSaving = true);
     final now = DateTime.now();
-    final randomNum =
-        (1000 + (now.millisecondsSinceEpoch % 9000)).toString();
+    final totals = _totals;
 
     // We reuse LeadOrder entity to store invoices with status = open.
     // The difference is handled at the UI / display layer via type field.
@@ -850,26 +842,36 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> {
 
     final existing = (!widget.isConverting) ? widget.existingInvoice : null;
 
-    final invoice = LeadOrder(
-      id: existing?.id ?? now.millisecondsSinceEpoch.toString(),
-      leadId: widget.lead.id,
-      orderNumber: existing?.orderNumber ?? randomNum,
+    final invoice = applySalesExtras(LeadOrder(
+      id: existing?.id ?? '',
+      leadId: widget.existingInvoice?.leadId ?? widget.lead.id,
+      customerId: widget.existingInvoice?.customerId ?? '',
+      referenceName: widget.existingInvoice?.referenceName ?? '',
+      idPrefix: widget.existingInvoice?.idPrefix ?? '',
+      orderNumber: existing?.orderNumber ?? '',
       staffName: _selectedStaff,
       date: _selectedDate,
       dueDate: _selectedDueDate,
-      status: OrderStatus.open,
-      taxableAmount: _taxableAmount,
+      // an edit keeps the document's status (web)
+      status: existing?.status ?? OrderStatus.open,
+      taxableAmount: totals.taxable,
+      totalTax: totals.tax,
       discountType: _discountType,
       discountValue:
           double.tryParse(_discountController.text.trim()) ?? 0.0,
-      totalDiscount: _totalDiscount,
+      totalDiscount: totals.totalDiscount,
       roundOff: _roundOff,
-      totalAmount: _calculatedTotal,
+      roundOffAmount: totals.roundOffAmount,
+      totalAmount: totals.total,
       items: List.from(_items),
       payments: existing?.payments ?? const [],
       createdAt: existing?.createdAt ?? now,
       type: invoiceType,
-    );
+      customFields: widget.existingInvoice?.customFields ?? const {},
+      dispatch: existing?.dispatch,
+      warehouseId: existing?.warehouseId ?? '',
+      createdByName: existing?.createdByName ?? '',
+    ), byName: RolePermissionService.instance.userName);
 
     Navigator.pop(context, invoice);
   }

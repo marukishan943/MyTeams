@@ -19,12 +19,23 @@ class Lead extends Equatable {
   final String country;
   final DateTime date;
   final LeadSource source;
+  /// the source key exactly as stored (a company's own source survives editing); empty = use [source]
+  final String sourceKey;
   final LeadStage stage;
+  /// the stage key exactly as stored (any stage the company set up on the web, e.g. 'hold');
+  /// empty = use [stage]
+  final String stageKey;
   final int rating;
   final String title;
   final double value;
   final String note;
   final List<String> visitImages;
+  /// "22.3039, 70.8022" (web: Location (Lat, Long))
+  final String latLong;
+  /// web: Campaign (Settings > Campaigns)
+  final String campaign;
+  /// the company's own lead fields + note / extra contacts / attachment, stored exactly like the web
+  final Map<String, dynamic> customFields;
   final bool isClosed;
   final DateTime createdAt;
   final DateTime updatedAt;
@@ -47,12 +58,17 @@ class Lead extends Equatable {
     this.country = 'India',
     required this.date,
     this.source = LeadSource.call,
+    this.sourceKey = '',
     this.stage = LeadStage.newLead,
+    this.stageKey = '',
     this.rating = 0,
     this.title = '',
     this.value = 0.0,
     this.note = '',
     this.visitImages = const [],
+    this.latLong = '',
+    this.campaign = '',
+    this.customFields = const {},
     this.isClosed = false,
     required this.createdAt,
     required this.updatedAt,
@@ -76,12 +92,17 @@ class Lead extends Equatable {
     String? country,
     DateTime? date,
     LeadSource? source,
+    String? sourceKey,
     LeadStage? stage,
+    String? stageKey,
     int? rating,
     String? title,
     double? value,
     String? note,
     List<String>? visitImages,
+    String? latLong,
+    String? campaign,
+    Map<String, dynamic>? customFields,
     bool? isClosed,
     DateTime? createdAt,
     DateTime? updatedAt,
@@ -104,20 +125,32 @@ class Lead extends Equatable {
       country: country ?? this.country,
       date: date ?? this.date,
       source: source ?? this.source,
-      stage: stage ?? this.stage,
+      sourceKey: sourceKey ?? (source != null ? source.name : this.sourceKey),
+      stage: stageKey != null ? (LeadStage.fromKey(stageKey) ?? this.stage) : (stage ?? this.stage),
+      stageKey: stageKey ?? (stage != null ? stage.name : this.stageKey),
       rating: rating ?? this.rating,
       title: title ?? this.title,
       value: value ?? this.value,
       note: note ?? this.note,
       visitImages: visitImages ?? this.visitImages,
+      latLong: latLong ?? this.latLong,
+      campaign: campaign ?? this.campaign,
+      customFields: customFields ?? this.customFields,
       isClosed: isClosed ?? this.isClosed,
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
     );
   }
 
+  /// the stage key to save / look up (a company's own stage survives editing in the app)
+  String get sourceCode => sourceKey.isNotEmpty ? sourceKey : source.name;
+
+  String get stageCode => stageKey.isNotEmpty ? stageKey : stage.name;
+
   @override
   List<Object?> get props => [
+        stageKey,
+        sourceKey,
         id,
         leadNumber,
         staffName,
@@ -141,6 +174,9 @@ class Lead extends Equatable {
         value,
         note,
         visitImages,
+        latLong,
+        campaign,
+        customFields,
         isClosed,
         createdAt,
         updatedAt,

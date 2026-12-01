@@ -1,10 +1,10 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/services/lead_stages_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead.dart';
-import '../../domain/entities/lead_enums.dart';
 import '../bloc/lead_bloc.dart';
 import '../bloc/lead_event.dart';
 import '../bloc/lead_state.dart';
@@ -163,6 +163,7 @@ class _LeadsScreenState extends State<LeadsScreen>
   // ─── Stats Tab ──────────────────────────────────────────────────────
   Widget _buildStatsTab(BuildContext context, LeadsLoaded state) {
     final stats = state.stats;
+    final stages = LeadStagesService.instance.stages;
     final media = MediaQuery.of(context);
     final screenWidth = media.size.width;
     final isSmall = screenWidth < 360;
@@ -192,91 +193,31 @@ class _LeadsScreenState extends State<LeadsScreen>
             ),
           ),
           SizedBox(height: isSmall ? 14 : 18),
-          Row(
-            children: [
-              Expanded(
-                child: _buildStatCard(
-                  label: 'New',
-                  count: stats.newCount,
-                  countColor: const Color(0xFF2563EB),
-                  bgColor: const Color(0xFFEFF6FF),
-                  borderColor: const Color(0xFFBFDBFE),
-                  icon: Icons.fiber_new_outlined,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(1),
-                ),
-              ),
-              SizedBox(width: cardSpacing),
-              Expanded(
-                child: _buildStatCard(
-                  label: 'Contacted',
-                  count: stats.contactedCount,
-                  countColor: const Color(0xFFD97706),
-                  bgColor: const Color(0xFFFFFBEB),
-                  borderColor: const Color(0xFFFDE68A),
-                  icon: Icons.phone_in_talk_outlined,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(1),
-                ),
-              ),
-              SizedBox(width: cardSpacing),
-              Expanded(
-                child: _buildStatCard(
-                  label: 'Proposal Sent',
-                  count: stats.proposalSentCount,
-                  countColor: const Color(0xFF0891B2),
-                  bgColor: const Color(0xFFECFEFF),
-                  borderColor: const Color(0xFFA5F3FC),
-                  icon: Icons.send_outlined,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(1),
-                ),
-              ),
-            ],
-          ),
-          SizedBox(height: cardSpacing),
-          Row(
-            children: [
-              Expanded(
-                child: _buildStatCard(
-                  label: 'Sample Sent',
-                  count: stats.sampleSentCount,
-                  countColor: const Color(0xFF7C3AED),
-                  bgColor: const Color(0xFFF5F3FF),
-                  borderColor: const Color(0xFFDDD6FE),
-                  icon: Icons.inventory_2_outlined,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(1),
-                ),
-              ),
-              SizedBox(width: cardSpacing),
-              Expanded(
-                child: _buildStatCard(
-                  label: 'Disqualified',
-                  count: stats.disqualifiedCount,
-                  countColor: const Color(0xFFDC2626),
-                  bgColor: const Color(0xFFFEF2F2),
-                  borderColor: const Color(0xFFFECACA),
-                  icon: Icons.cancel_outlined,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(2),
-                ),
-              ),
-              SizedBox(width: cardSpacing),
-              Expanded(
-                child: _buildStatCard(
-                  label: 'Converted',
-                  count: stats.convertedCount,
-                  countColor: const Color(0xFF16A34A),
-                  bgColor: const Color(0xFFF0FDF4),
-                  borderColor: const Color(0xFFBBF7D0),
-                  icon: Icons.check_circle_outline,
-                  screenWidth: screenWidth,
-                  onTap: () => _tabController.animateTo(2),
-                ),
-              ),
-            ],
-          ),
+          // one card per stage the company uses (web Settings > Lead Stages), 3 per row
+          for (var i = 0; i < stages.length; i += 3) ...[
+            if (i > 0) SizedBox(height: cardSpacing),
+            Row(
+              children: [
+                for (var j = i; j < i + 3; j++) ...[
+                  if (j > i) SizedBox(width: cardSpacing),
+                  Expanded(
+                    child: j < stages.length
+                        ? _buildStatCard(
+                            label: stages[j].name,
+                            count: stats.countOf(stages[j].key),
+                            countColor: stages[j].color,
+                            bgColor: stages[j].background,
+                            borderColor: stages[j].color.withValues(alpha: 0.35),
+                            icon: _stageIcon(stages[j].key),
+                            screenWidth: screenWidth,
+                            onTap: () => _tabController.animateTo(stages[j].closed ? 2 : 1),
+                          )
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          ],
           SizedBox(height: cardSpacing),
           _buildStatCard(
             label: 'Total Leads',
@@ -291,6 +232,25 @@ class _LeadsScreenState extends State<LeadsScreen>
         ],
       ),
     );
+  }
+
+  IconData _stageIcon(String key) {
+    switch (key) {
+      case 'newLead':
+        return Icons.fiber_new_outlined;
+      case 'contacted':
+        return Icons.phone_in_talk_outlined;
+      case 'proposalSent':
+        return Icons.send_outlined;
+      case 'sampleSent':
+        return Icons.inventory_2_outlined;
+      case 'disqualified':
+        return Icons.cancel_outlined;
+      case 'converted':
+        return Icons.check_circle_outline;
+      default:
+        return Icons.label_outline;
+    }
   }
 
   Widget _buildStatCard({
@@ -673,15 +633,15 @@ class _LeadsScreenState extends State<LeadsScreen>
                         vertical: 5,
                       ),
                       decoration: BoxDecoration(
-                        color: lead.stage.backgroundColor,
+                        color: LeadStagesService.instance.of(lead.stageCode).background,
                         borderRadius: BorderRadius.circular(6),
                       ),
                       child: Text(
-                        lead.stage.displayName,
+                        LeadStagesService.instance.of(lead.stageCode).name,
                         style: TextStyle(
                           fontSize: isSmall ? 11 : 12,
                           fontWeight: FontWeight.w600,
-                          color: lead.stage.color,
+                          color: LeadStagesService.instance.of(lead.stageCode).color,
                         ),
                       ),
                     ),
@@ -879,12 +839,12 @@ class _LeadsScreenState extends State<LeadsScreen>
                                         items: [
                                           const DropdownMenuItem(
                                               value: 'All', child: Padding(padding: EdgeInsets.symmetric(horizontal: 4), child: Text('All'))),
-                                          ...LeadStage.values.map(
+                                          ...LeadStagesService.instance.stages.map(
                                             (stage) => DropdownMenuItem(
-                                              value: stage.displayName,
+                                              value: stage.name,
                                               child: Padding(
                                                 padding: const EdgeInsets.symmetric(horizontal: 4),
-                                                child: Text(stage.displayName),
+                                                child: Text(stage.name),
                                               ),
                                             ),
                                           ),

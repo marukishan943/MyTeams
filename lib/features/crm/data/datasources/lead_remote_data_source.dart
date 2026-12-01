@@ -1,5 +1,6 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/role_permission_service.dart';
+import '../../../../core/services/lead_stages_service.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead_enums.dart';
 import '../../domain/entities/lead_stats.dart';
@@ -56,8 +57,8 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   // Supabase/PostgREST returns at most 1000 rows per request, so page through.
   static const int _pageSize = 1000;
   static const String _leadColumns =
-      'id,lead_number,staff_name,name,company,phone,email,website,gst,territory,address,'
-      'city,state,pincode,country,date,source,stage,rating,title,value,note,visit_images,'
+      'id,lead_number,staff_name,name,company,phone,email,website,gst,territory,address,street,area,lat_long,'
+      'city,state,pincode,country,date,source,stage,rating,title,value,note,campaign,custom_fields,visit_images,'
       'is_closed,created_at,updated_at';
 
   @override
@@ -103,6 +104,8 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       json['user_id'] = _userId;
     }
     json['created_by_name'] = _me;
+    // open / closed follows the company's stage settings (web portal rule)
+    json['is_closed'] = LeadStagesService.instance.isClosed(lead.stageCode);
     
     // Empty lead number -> the database trigger (trg_set_lead_number) assigns
     // the next sequential number, continuing from the migrated UpTeams IDs.
@@ -122,6 +125,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   Future<LeadModel> updateLead(LeadModel lead) async {
     final json = lead.toJson(includeId: false);
     json['updated_by_name'] = _me;
+    json['is_closed'] = LeadStagesService.instance.isClosed(lead.stageCode);
     // never change the lead's number from an edit
     json.remove('lead_number');
     final response = await supabaseClient
@@ -156,8 +160,10 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
     int disqualifiedCount = 0;
     int convertedCount = 0;
 
+    final byStage = <String, int>{};
     for (final item in list) {
       final stage = item['stage']?.toString();
+      if (stage != null) byStage[stage] = (byStage[stage] ?? 0) + 1;
       if (stage == LeadStage.newLead.name) newCount++;
       if (stage == LeadStage.contacted.name) contactedCount++;
       if (stage == LeadStage.proposalSent.name) proposalSentCount++;
@@ -173,6 +179,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       sampleSentCount: sampleSentCount,
       disqualifiedCount: disqualifiedCount,
       convertedCount: convertedCount,
+      byStage: byStage,
     );
   }
 
@@ -306,7 +313,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
     final response = await supabaseClient
         .from('lead_orders')
         .select('*, order_payments(*)')
-        .eq('lead_id', leadId)
+        .or('lead_id.eq.$leadId,customer_id.eq.$leadId')
         .order('created_at', ascending: false);
 
     return (response as List<dynamic>)
@@ -317,8 +324,18 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   @override
   Future<LeadOrderModel> addLeadOrder(LeadOrderModel order) async {
     final json = order.toJson(includeId: false);
-    json['order_number'] = '';
-    json.remove('id_prefix');
+    // the ID typed on the form (web: "ID"); empty -> the database gives the next number of this document type
+    json['order_number'] = order.orderNumber.trim();
+    json['payment_amount'] = 0;
+    json['payment_status'] = 'unpaid';
+    // web rule: a document for a converted lead is also linked to its customer
+    if (order.customerId.isEmpty && order.leadId.isNotEmpty) {
+      try {
+        final l = await supabaseClient.from('leads').select('customer_id').eq('id', order.leadId).maybeSingle();
+        final cid = l?['customer_id']?.toString() ?? '';
+        if (cid.isNotEmpty) json['customer_id'] = cid;
+      } catch (_) {}
+    }
     final response = await supabaseClient
         .from('lead_orders')
         .insert(json)
@@ -330,8 +347,13 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
   @override
   Future<LeadOrderModel> updateLeadOrder(LeadOrderModel order) async {
     final json = order.toJson(includeId: false);
-    // keep the number it was given
-    json.remove('order_number');
+    // the ID can be changed from the form, as on the web; never blank it
+    if (order.orderNumber.trim().isEmpty) json.remove('order_number');
+    // the dispatch department owns the dispatch info; the edit form never changes it (same as the web)
+    json.remove('dispatch');
+    json.remove('created_by_name');
+    // a dispatched invoice keeps its warehouse
+    if (order.dispatch?['status'] == 'done') json.remove('warehouse_id');
     final response = await supabaseClient
         .from('lead_orders')
         .update(json)

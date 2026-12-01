@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../domain/entities/lead_order.dart';
+import '../../../../core/services/inventory_service.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -25,23 +26,60 @@ class _AddItemScreenState extends State<AddItemScreen> {
   bool _showDescription = false;
   bool _isPercentageDiscount = false;
 
-  final List<String> _products = [
-    'Software License',
-    'Consulting Services',
-    'Implementation & Setup',
-    'Annual Maintenance',
-    'Custom Feature Development',
-    'Training Session',
-    'Hardware Equipment',
-    'Cloud Hosting Plan',
-  ];
+  /// the company's products (Inventory, same as the web portal)
+  List<InventoryProduct> _inventory = [];
+  bool _loadingProducts = true;
+  String _productId = '';
+  String _hsn = '';
+  String _unit = '';
+
+  /// product names to choose from; an item's own product stays listed even if it was removed from Inventory
+  List<String> get _products {
+    final names = _inventory.map((p) => p.name).toList();
+    if (_selectedProduct != null && _selectedProduct!.isNotEmpty && !names.contains(_selectedProduct)) {
+      names.insert(0, _selectedProduct!);
+    }
+    return names;
+  }
+
+  Future<void> _loadProducts() async {
+    try {
+      final list = await InventoryService.products();
+      if (mounted) setState(() => _inventory = list);
+    } catch (_) {
+      // keep the list empty; the user sees "No products in Inventory"
+    } finally {
+      if (mounted) setState(() => _loadingProducts = false);
+    }
+  }
+
+  /// picking a product fills its rate, tax %, HSN and unit from Inventory (as on the web portal)
+  void _pickProduct(String? name) {
+    setState(() {
+      _selectedProduct = name;
+      final p = _inventory.where((x) => x.name == name).cast<InventoryProduct?>().firstWhere((_) => true, orElse: () => null);
+      if (p != null) {
+        _productId = p.id;
+        _hsn = p.hsn;
+        _unit = p.unit;
+        _rateController.text = p.rate > 0 ? _fmt(p.rate) : '';
+        _taxController.text = p.taxPercent > 0 ? _fmt(p.taxPercent) : '';
+      }
+    });
+  }
+
+  static String _fmt(double v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toString();
 
   @override
   void initState() {
     super.initState();
+    _loadProducts();
     if (widget.existingItem != null) {
       final item = widget.existingItem!;
       _selectedProduct = item.product;
+      _productId = item.productId;
+      _hsn = item.hsn;
+      _unit = item.unit;
       _rateController.text = item.rate > 0 ? item.rate.toStringAsFixed(0) : '';
       _quantityController.text =
           item.quantity > 0 ? item.quantity.toStringAsFixed(0) : '1';
@@ -128,7 +166,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                   child: DropdownButtonFormField<String>(
                     value: _selectedProduct,
                     hint: Text(
-                      'Please Select',
+                      _loadingProducts ? 'Loading products...' : (_inventory.isEmpty ? 'No products in Inventory' : 'Please Select'),
                       style: TextStyle(
                         fontSize: 15,
                         color: Colors.grey[600],
@@ -168,7 +206,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                         ),
                       );
                     }).toList(),
-                    onChanged: (val) => setState(() => _selectedProduct = val),
+                    onChanged: _pickProduct,
                     validator: (val) =>
                         val == null || val.isEmpty ? 'Please select a product' : null,
                   ),
@@ -469,6 +507,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
       isPercentageDiscount: _isPercentageDiscount,
       taxPercent: double.tryParse(_taxController.text.trim()) ?? 0.0,
       description: _descriptionController.text.trim(),
+      productId: _productId,
+      hsn: _hsn,
+      unit: _unit,
     );
 
     Navigator.pop(context, item);

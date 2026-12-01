@@ -22,6 +22,7 @@ import '../../features/crm/presentation/bloc/sales_bloc.dart';
 import '../../features/crm/presentation/bloc/customer_bloc.dart';
 import '../../features/crm/presentation/bloc/customer_event.dart';
 import '../di/injection_container.dart';
+import '../../features/expenses/expenses_screen.dart';
 
 /// Declarative routing configuration using GoRouter.
 final GoRouter appRouter = GoRouter(
@@ -148,6 +149,11 @@ final GoRouter appRouter = GoRouter(
         value: sl<CustomerBloc>(),
         child: const AddCustomerScreen(),
       ),
+    ),
+    GoRoute(
+      path: '/expenses',
+      name: 'expenses',
+      builder: (context, state) => const ExpensesScreen(),
     ),
   ],
 );

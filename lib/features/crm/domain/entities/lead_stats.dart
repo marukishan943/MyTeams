@@ -7,6 +7,8 @@ class LeadStats extends Equatable {
   final int sampleSentCount;
   final int disqualifiedCount;
   final int convertedCount;
+  /// leads per stage key, for every stage the company uses (also its own stages)
+  final Map<String, int> byStage;
 
   const LeadStats({
     this.newCount = 0,
@@ -15,10 +17,14 @@ class LeadStats extends Equatable {
     this.sampleSentCount = 0,
     this.disqualifiedCount = 0,
     this.convertedCount = 0,
+    this.byStage = const {},
   });
 
-  int get total =>
-      newCount +
+  int countOf(String key) => byStage[key] ?? 0;
+
+  int get total => byStage.isNotEmpty
+      ? byStage.values.fold(0, (a, b) => a + b)
+      : newCount +
       contactedCount +
       proposalSentCount +
       sampleSentCount +
@@ -33,5 +39,6 @@ class LeadStats extends Equatable {
         sampleSentCount,
         disqualifiedCount,
         convertedCount,
+        byStage,
       ];
 }

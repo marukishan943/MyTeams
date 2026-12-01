@@ -1,15 +1,19 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../../../../core/services/lead_stages_service.dart';
 import '../../../../core/services/crm_lists_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
-import '../../domain/entities/lead_enums.dart';
+import '../../domain/entities/lead.dart';
 import '../bloc/lead_bloc.dart';
 import '../bloc/lead_event.dart';
 import '../bloc/lead_state.dart';
+import '../bloc/lead_detail_bloc.dart';
+import '../bloc/lead_detail_event.dart';
+import '../bloc/lead_detail_state.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -20,8 +24,13 @@ class LeadImageData {
   LeadImageData({required this.path, required this.bytes});
 }
 
+/// Add Lead and Edit Lead: the same fields as the web portal's lead form
+/// (plus photo upload, which field staff use on the phone).
 class AddLeadScreen extends StatefulWidget {
-  const AddLeadScreen({super.key});
+  /// null = add a new lead (needs a LeadBloc above); a lead = edit it (needs its LeadDetailBloc above)
+  final Lead? existing;
+
+  const AddLeadScreen({super.key, this.existing});
 
   @override
   State<AddLeadScreen> createState() => _AddLeadScreenState();
@@ -30,63 +39,123 @@ class AddLeadScreen extends StatefulWidget {
 class _AddLeadScreenState extends State<AddLeadScreen> {
   final _formKey = GlobalKey<FormState>();
   int _currentStep = 0; // 0 = Contact, 1 = Lead
+  bool _isSaving = false;
 
-  // ─── Contact step fields ────────────────────────────────────────────
-  String _selectedStaff = '';
+  bool get _isEdit => widget.existing != null;
+
+  // ─── Contact details (web: "Contact Details") ──────────────────────
   final _nameController = TextEditingController();
   final _companyController = TextEditingController();
-  final _phoneController = TextEditingController(text: '+91');
+  final _phoneController = TextEditingController();
   final _emailController = TextEditingController();
   final _websiteController = TextEditingController();
   final _gstController = TextEditingController();
-  String _selectedTerritory = 'Please Select';
-  bool _showAddressDetails = false;
+  final _latLongController = TextEditingController();
   final _addressController = TextEditingController();
   final _cityController = TextEditingController();
   final _stateController = TextEditingController();
   final _pincodeController = TextEditingController();
   final _countryController = TextEditingController(text: 'India');
+  bool _showAddressDetails = false;
+  String _selectedStaff = '';
+  List<String> _staffList = [];
+  bool _phoneOptional = false;
 
-  // ─── Lead step fields ──────────────────────────────────────────────
+  // ─── Lead details (web: "Lead Details") ─────────────────────────────
   DateTime _selectedDate = DateTime.now();
-  LeadSource _selectedSource = LeadSource.call;
-  LeadStage _selectedStage = LeadStage.newLead;
+  List<({String key, String name})> _sources = [];
+  String _sourceKey = '';
+  String _selectedStageKey = LeadStagesService.instance.defaultKey;
   int _rating = 0;
-  final _titleController = TextEditingController();
-  final _valueController = TextEditingController();
+  List<String> _campaigns = [];
+  String _campaign = '';
+  List<CustomFieldDef> _customFields = [];
+  final Map<String, String> _customValues = {};
+  final Map<String, TextEditingController> _customControllers = {};
   final _noteController = TextEditingController();
-  bool _showNoteField = false;
 
+  // ─── Photos ────────────────────────────────────────────────────────
   final ImagePicker _picker = ImagePicker();
   final List<LeadImageData> _selectedVisitImages = [];
-
-  List<String> _staffList = [];
-
-  List<String> _territoryList = ['Please Select'];
+  /// photos the lead already has (web links); removing one here removes it from the lead
+  List<String> _keptImages = [];
 
   @override
   void initState() {
     super.initState();
-    _retrieveLostData();
-    _fetchAdminUsers();
+    final l = widget.existing;
+    if (l != null) {
+      _nameController.text = l.name;
+      _companyController.text = l.company;
+      _phoneController.text = l.phone;
+      _emailController.text = l.email;
+      _websiteController.text = l.website;
+      _gstController.text = l.gst;
+      _latLongController.text = l.latLong;
+      _addressController.text = l.address;
+      _cityController.text = l.city;
+      _stateController.text = l.state;
+      _pincodeController.text = l.pincode;
+      _countryController.text = l.country;
+      _showAddressDetails = [l.address, l.city, l.state, l.pincode].any((e) => e.trim().isNotEmpty);
+      _selectedStaff = l.staffName;
+      _selectedDate = l.date;
+      _sourceKey = l.sourceCode;
+      _selectedStageKey = l.stageCode;
+      _rating = l.rating;
+      _campaign = l.campaign;
+      _noteController.text = l.note;
+      _keptImages = List<String>.from(l.visitImages);
+    } else {
+      _retrieveLostData();
+    }
+    _loadLists();
   }
 
-  /// Team members and territories from the same lists the web portal uses; the signed-in person is preselected
-  Future<void> _fetchAdminUsers() async {
-    final staff = await CrmListsService.staff();
-    final terr = await CrmListsService.territories();
+  /// Every pick-list comes from the same tables the web portal uses
+  Future<void> _loadLists() async {
+    final results = await Future.wait([
+      CrmListsService.staff(),
+      CrmListsService.leadSources(),
+      CrmListsService.campaigns(),
+      CrmListsService.customFields('lead', skip: const ['reference', 'note', 'image']),
+      CrmListsService.phoneOptional(),
+    ]);
     if (!mounted) return;
+    final staff = results[0] as List<String>;
+    final sources = results[1] as ({List<({String key, String name})> items, String defaultKey});
+    final campaigns = results[2] as List<String>;
+    final fields = results[3] as List<CustomFieldDef>;
     setState(() {
-      if (staff.isNotEmpty) {
-        _staffList = staff;
-        if (!_staffList.contains(_selectedStaff)) _selectedStaff = CrmListsService.defaultStaff(staff);
+      _staffList = staff;
+      // an edited lead keeps a staff member who has since left; a new lead starts with the signed-in person
+      if (_isEdit) {
+        if (_selectedStaff.isNotEmpty && !_staffList.contains(_selectedStaff)) _staffList = [_selectedStaff, ..._staffList];
+      } else {
+        _selectedStaff = CrmListsService.defaultStaff(staff);
       }
-      _territoryList = ['Please Select', ...terr.names];
-      if (!_territoryList.contains(_selectedTerritory)) {
-        _selectedTerritory = terr.defaultName.isNotEmpty ? terr.defaultName : 'Please Select';
+      _sources = sources.items;
+      if (_isEdit) {
+        if (_sourceKey.isNotEmpty && !_sources.any((s) => s.key == _sourceKey)) {
+          _sources = [..._sources, (key: _sourceKey, name: _sourceKey)];
+        }
+      } else {
+        _sourceKey = sources.defaultKey;
       }
+      _campaigns = campaigns;
+      if (_campaign.isNotEmpty && !_campaigns.contains(_campaign)) _campaigns = [..._campaigns, _campaign];
+      _customFields = fields;
+      for (final f in fields) {
+        final v = (widget.existing?.customFields[f.key] ?? '').toString();
+        _customValues[f.key] = v;
+        if (!_isChoiceField(f)) _customControllers[f.key] = TextEditingController(text: v);
+      }
+      _phoneOptional = results[4] as bool;
     });
   }
+
+  bool _isChoiceField(CustomFieldDef f) =>
+      (f.type == 'dropdown' || f.type == 'checkboxes' || f.type == 'radiobuttons') && f.options.isNotEmpty;
 
   /// Recover photos if Android OS killed the activity while camera was active
   Future<void> _retrieveLostData() async {
@@ -109,104 +178,121 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _companyController.dispose();
-    _phoneController.dispose();
-    _emailController.dispose();
-    _websiteController.dispose();
-    _gstController.dispose();
-    _addressController.dispose();
-    _cityController.dispose();
-    _stateController.dispose();
-    _pincodeController.dispose();
-    _countryController.dispose();
-    _titleController.dispose();
-    _valueController.dispose();
-    _noteController.dispose();
+    for (final c in [
+      _nameController,
+      _companyController,
+      _phoneController,
+      _emailController,
+      _websiteController,
+      _gstController,
+      _latLongController,
+      _addressController,
+      _cityController,
+      _stateController,
+      _pincodeController,
+      _countryController,
+      _noteController,
+      ..._customControllers.values,
+    ]) {
+      c.dispose();
+    }
     super.dispose();
   }
 
+  String get _title => _isEdit ? 'Edit Lead #${widget.existing!.leadNumber}' : 'Add Lead';
+
   @override
   Widget build(BuildContext context) {
-    if (!RolePermissionService.instance.canAddLead) {
+    final allowed = _isEdit ? RolePermissionService.instance.canEditLead : RolePermissionService.instance.canAddLead;
+    if (!allowed) {
       return Scaffold(
         appBar: AppBar(
           backgroundColor: _kPrimaryBlue,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () => context.pop(),
+            onPressed: () => Navigator.of(context).maybePop(),
           ),
-          title: const Text('Add Lead', style: TextStyle(color: Colors.white)),
+          title: Text(_title, style: const TextStyle(color: Colors.white)),
         ),
-        body: const Center(
+        body: Center(
           child: Padding(
-            padding: EdgeInsets.all(24.0),
+            padding: const EdgeInsets.all(24.0),
             child: Text(
-              'Permission Restricted: You do not have permission to add new leads. Contact your administrator.',
+              'Permission Restricted: You do not have permission to ${_isEdit ? 'edit' : 'add new'} leads. Contact your administrator.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 14, color: Colors.black54, fontWeight: FontWeight.w500),
+              style: const TextStyle(fontSize: 14, color: Colors.black54, fontWeight: FontWeight.w500),
             ),
           ),
         ),
       );
     }
+
+    final page = Scaffold(
+      backgroundColor: Colors.white,
+      appBar: AppBar(
+        backgroundColor: _kPrimaryBlue,
+        elevation: 0,
+        leading: IconButton(
+          icon: const Icon(Icons.arrow_back, color: Colors.white),
+          onPressed: () => Navigator.of(context).maybePop(),
+        ),
+        title: Text(
+          _title,
+          style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w600),
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      body: Column(
+        children: [
+          _buildStepIndicator(),
+          Expanded(
+            child: Form(
+              key: _formKey,
+              child: _currentStep == 0 ? _buildContactStep() : _buildLeadStep(),
+            ),
+          ),
+          _buildBottomButton(),
+        ],
+      ),
+    );
+
+    if (_isEdit) {
+      return BlocListener<LeadDetailBloc, LeadDetailState>(
+        listener: (context, state) {
+          if (!_isSaving) return;
+          if (state is LeadDetailOperationSuccess) {
+            _isSaving = false;
+            Navigator.of(context).pop();
+          } else if (state is LeadDetailError) {
+            setState(() => _isSaving = false);
+            _showError(state.message);
+          }
+        },
+        child: page,
+      );
+    }
     return BlocListener<LeadBloc, LeadState>(
       listener: (context, state) {
         if (state is LeadOperationSuccess) {
+          _isSaving = false;
           context.pop();
         } else if (state is LeadError) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(state.message),
-              backgroundColor: Colors.red,
-            ),
-          );
+          setState(() => _isSaving = false);
+          _showError(state.message);
         }
       },
-      child: Scaffold(
-        backgroundColor: Colors.white,
-        appBar: AppBar(
-          backgroundColor: _kPrimaryBlue,
-          elevation: 0,
-          leading: IconButton(
-            icon: const Icon(Icons.arrow_back, color: Colors.white),
-            onPressed: () => context.pop(),
-          ),
-          title: const Text(
-            'Add Lead',
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: 20,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-        ),
-        body: Column(
-          children: [
-            // Step indicator
-            _buildStepIndicator(),
-            // Form content
-            Expanded(
-              child: Form(
-                key: _formKey,
-                child: _currentStep == 0
-                    ? _buildContactStep()
-                    : _buildLeadStep(),
-              ),
-            ),
-            // Bottom button
-            _buildBottomButton(),
-          ],
-        ),
-      ),
+      child: page,
     );
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: Colors.red));
   }
 
   // ─── Step Indicator ────────────────────────────────────────────────
   Widget _buildStepIndicator() {
     final media = MediaQuery.of(context);
-    final screenWidth = media.size.width;
-    final stepHPad = (screenWidth * 0.1).clamp(16.0, 50.0);
+    final stepHPad = (media.size.width * 0.1).clamp(16.0, 50.0);
     final stepVPad = (media.size.height * 0.02).clamp(12.0, 20.0);
 
     return Container(
@@ -220,9 +306,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
             child: Container(
               margin: const EdgeInsets.only(top: 15),
               height: 2.5,
-              color: _currentStep >= 1
-                  ? _kPrimaryBlue
-                  : const Color(0xFFE2E8F0),
+              color: _currentStep >= 1 ? _kPrimaryBlue : const Color(0xFFE2E8F0),
             ),
           ),
           _buildStepCircle(1, 'Lead'),
@@ -239,8 +323,8 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
       onTap: () {
         if (step == 0) {
           setState(() => _currentStep = 0);
-        } else if (_formKey.currentState?.validate() ?? false) {
-          setState(() => _currentStep = 1);
+        } else {
+          _goToNextStep();
         }
       },
       child: Column(
@@ -251,9 +335,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: isActive ? _kPrimaryBlue : const Color(0xFFE2E8F0),
-              border: isCurrent
-                  ? Border.all(color: _kPrimaryBlue.withValues(alpha: 0.25), width: 3.5)
-                  : null,
+              border: isCurrent ? Border.all(color: _kPrimaryBlue.withValues(alpha: 0.25), width: 3.5) : null,
             ),
             child: Center(
               child: isPassed
@@ -282,108 +364,93 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
     );
   }
 
-  // ─── Contact Step ──────────────────────────────────────────────────
+  // ─── Contact Step (web: Contact Details) ───────────────────────────
   Widget _buildContactStep() {
-    final media = MediaQuery.of(context);
-    final screenWidth = media.size.width;
-    final hPad = (screenWidth * 0.05).clamp(14.0, 28.0);
+    final hPad = (MediaQuery.of(context).size.width * 0.05).clamp(14.0, 28.0);
 
     return SingleChildScrollView(
       padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Name
           _buildLabel('Name', required: true),
           _buildUnderlineField(
             controller: _nameController,
-            hint: 'Enter name',
+            hint: 'e.g. Rajesh Patel',
             suffixIcon: Icons.person_outline,
-            validator: (val) =>
-                val == null || val.isEmpty ? 'Name is required' : null,
+            // web rule: a contact name or a company name is needed
+            validator: (val) => (val ?? '').trim().isEmpty && _companyController.text.trim().isEmpty
+                ? 'Contact Name or Company is required'
+                : null,
           ),
           const SizedBox(height: 16),
 
-          // Company
           _buildLabel('Company'),
-          _buildUnderlineField(
-            controller: _companyController,
-            hint: 'Enter company name',
-          ),
+          _buildUnderlineField(controller: _companyController, hint: 'e.g. Patel Trading Co.'),
           const SizedBox(height: 16),
 
-          // Phone
-          _buildLabel('Phone', required: true),
+          _buildLabel('Phone', required: !_phoneOptional),
           _buildUnderlineField(
             controller: _phoneController,
-            hint: '+911234567891',
+            hint: '9876543210',
             suffixIcon: Icons.phone,
             keyboardType: TextInputType.phone,
-            validator: (val) =>
-                val == null || val.length < 5 ? 'Phone is required' : null,
+            validator: (val) => !_phoneOptional && (val ?? '').trim().isEmpty ? 'Phone number is required' : null,
           ),
           const SizedBox(height: 16),
 
-          // Email
           _buildLabel('Email'),
           _buildUnderlineField(
             controller: _emailController,
-            hint: 'Enter email',
+            hint: 'name@example.com',
             suffixIcon: Icons.email_outlined,
             keyboardType: TextInputType.emailAddress,
           ),
           const SizedBox(height: 16),
 
-          // Website
           _buildLabel('Website'),
           _buildUnderlineField(
             controller: _websiteController,
-            hint: 'www.example.com',
             suffixIcon: Icons.language,
             keyboardType: TextInputType.url,
           ),
           const SizedBox(height: 16),
 
-          // GST
-          _buildLabel('GST'),
-          _buildUnderlineField(
-            controller: _gstController,
-            hint: 'Enter GST number',
+          _buildLabel('GST No.'),
+          _buildUnderlineField(controller: _gstController, capitalize: true),
+          const SizedBox(height: 16),
+
+          _buildLabel('Staff'),
+          _buildDropdown(
+            value: _selectedStaff.isEmpty ? 'Unassigned' : _selectedStaff,
+            items: ['Unassigned', ..._staffList],
+            onChanged: (val) => setState(() => _selectedStaff = (val == null || val == 'Unassigned') ? '' : val),
+            prefixIcon: Icons.badge_outlined,
           ),
           const SizedBox(height: 16),
 
-          // Territory
-          _buildLabel('Territory'),
-          _buildDropdown(
-            value: _selectedTerritory,
-            items: _territoryList,
-            onChanged: (val) => setState(() => _selectedTerritory = val!),
-            prefixIcon: Icons.public,
+          _buildLabel('Location (Lat, Long)'),
+          _buildUnderlineField(
+            controller: _latLongController,
+            hint: '22.3039, 70.8022',
+            suffixIcon: Icons.location_on_outlined,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
           ),
           const SizedBox(height: 24),
 
           // Address Details (Expandable)
           const Divider(height: 1, color: Color(0xFFE8EAF6)),
           InkWell(
-            onTap: () =>
-                setState(() => _showAddressDetails = !_showAddressDetails),
+            onTap: () => setState(() => _showAddressDetails = !_showAddressDetails),
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 16),
               child: Row(
                 children: [
-                  Icon(
-                    _showAddressDetails ? Icons.remove_circle : Icons.add_circle,
-                    color: _kPrimaryBlue,
-                    size: 22,
-                  ),
+                  Icon(_showAddressDetails ? Icons.remove_circle : Icons.add_circle, color: _kPrimaryBlue, size: 22),
                   const SizedBox(width: 8),
-                  Text(
+                  const Text(
                     'Address Details',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                      color: _kPrimaryBlue,
-                    ),
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: _kPrimaryBlue),
                   ),
                 ],
               ),
@@ -393,83 +460,29 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
             const Divider(height: 1, color: Color(0xFFE8EAF6)),
             const SizedBox(height: 12),
             _buildLabel('Address'),
-            _buildUnderlineField(
-              controller: _addressController,
-              hint: 'Street address',
-            ),
+            _buildUnderlineField(controller: _addressController, hint: 'Street, area, landmark', maxLines: 2),
             const SizedBox(height: 12),
             _buildLabel('City'),
-            _buildUnderlineField(
-              controller: _cityController,
-              hint: 'City',
-            ),
+            _buildUnderlineField(controller: _cityController),
             const SizedBox(height: 12),
             _buildLabel('State'),
-            _buildUnderlineField(
-              controller: _stateController,
-              hint: 'State',
-            ),
+            _buildUnderlineField(controller: _stateController),
             const SizedBox(height: 12),
-            _buildLabel('Pincode'),
-            _buildUnderlineField(
-              controller: _pincodeController,
-              hint: 'Pincode',
-              keyboardType: TextInputType.number,
-            ),
+            _buildLabel('Zip / Pincode'),
+            _buildUnderlineField(controller: _pincodeController, keyboardType: TextInputType.number),
             const SizedBox(height: 12),
             _buildLabel('Country'),
-            _buildUnderlineField(
-              controller: _countryController,
-              hint: 'Country',
-            ),
+            _buildUnderlineField(controller: _countryController),
           ],
-          const SizedBox(height: 20),
-
-          // Reference (Admin Users dropdown)
-          _buildLabel('Reference'),
-          _buildReferenceField(
-            value: _selectedStaff,
-            items: _staffList,
-            onChanged: (val) {
-              if (val != null) {
-                setState(() => _selectedStaff = val);
-              }
-            },
-          ),
-          const SizedBox(height: 24),
-
-          // Additional Detail
-          const Divider(height: 1, color: Color(0xFFE8EAF6)),
-          const SizedBox(height: 16),
-          const Text(
-            'ADDITIONAL DETAIL',
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: Color(0xFF333333),
-              letterSpacing: 0.5,
-            ),
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Visit Image',
-            style: TextStyle(
-              fontSize: 13,
-              color: Color(0xFF9E9E9E),
-            ),
-          ),
-          const SizedBox(height: 8),
-          _buildImageThumbnailsRow(),
           const SizedBox(height: 32),
         ],
       ),
     );
   }
 
-  // ─── Lead Step ─────────────────────────────────────────────────────
+  // ─── Lead Step (web: Lead Details) ─────────────────────────────────
   Widget _buildLeadStep() {
-    final media = MediaQuery.of(context);
-    final screenWidth = media.size.width;
+    final screenWidth = MediaQuery.of(context).size.width;
     final hPad = (screenWidth * 0.05).clamp(14.0, 28.0);
     final starSize = (screenWidth * 0.09).clamp(28.0, 38.0);
 
@@ -478,50 +491,42 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Date
           _buildLabel('Date'),
           GestureDetector(
             onTap: _selectDate,
             child: AbsorbPointer(
               child: _buildUnderlineField(
-                controller: TextEditingController(
-                  text: DateFormat('dd-MMM-yyyy').format(_selectedDate),
-                ),
+                controller: TextEditingController(text: DateFormat('dd-MMM-yyyy').format(_selectedDate)),
                 suffixIcon: Icons.calendar_month,
               ),
             ),
           ),
           const SizedBox(height: 20),
 
-          // Source
           _buildLabel('Source'),
           const SizedBox(height: 8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: LeadSource.values.map((source) {
-                final isSelected = _selectedSource == source;
+              children: _sources.map((source) {
+                final isSelected = _sourceKey == source.key;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
-                    label: Text(source.displayName),
+                    label: Text(source.name),
                     selected: isSelected,
-                    onSelected: (_) => setState(() => _selectedSource = source),
+                    showCheckmark: false,
+                    onSelected: (_) => setState(() => _sourceKey = source.key),
                     selectedColor: _kPrimaryBlue,
                     labelStyle: TextStyle(
                       color: isSelected ? Colors.white : const Color(0xFF424242),
-                      fontWeight:
-                          isSelected ? FontWeight.w600 : FontWeight.normal,
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
                       fontSize: 13,
                     ),
                     backgroundColor: const Color(0xFFF5F5F5),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(6),
-                      side: BorderSide(
-                        color: isSelected
-                            ? _kPrimaryBlue
-                            : const Color(0xFFE0E0E0),
-                      ),
+                      side: BorderSide(color: isSelected ? _kPrimaryBlue : const Color(0xFFE0E0E0)),
                     ),
                   ),
                 );
@@ -530,33 +535,26 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Stage
           _buildLabel('Stage'),
           const SizedBox(height: 8),
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: LeadStage.values.map((stage) {
-                final isSelected = _selectedStage == stage;
+              children: LeadStagesService.instance.stages.map((stage) {
+                final isSelected = _selectedStageKey == stage.key;
                 return Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: GestureDetector(
-                    onTap: () => setState(() => _selectedStage = stage),
+                    onTap: () => setState(() => _selectedStageKey = stage.key),
                     child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 10),
+                      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                       decoration: BoxDecoration(
-                        color: isSelected
-                            ? stage.color
-                            : stage.backgroundColor,
+                        color: isSelected ? stage.color : stage.background,
                         borderRadius: BorderRadius.circular(6),
-                        border: Border.all(
-                          color: stage.color.withValues(alpha: 0.4),
-                          width: 1,
-                        ),
+                        border: Border.all(color: stage.color.withValues(alpha: 0.4), width: 1),
                       ),
                       child: Text(
-                        stage.displayName,
+                        stage.name,
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -571,85 +569,46 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
           ),
           const SizedBox(height: 20),
 
-          // Rating
           _buildLabel('Rating'),
           const SizedBox(height: 8),
           Row(
             children: List.generate(5, (index) {
               return GestureDetector(
-                onTap: () => setState(() => _rating = index + 1),
+                // tapping the current rating again clears it (same as the web)
+                onTap: () => setState(() => _rating = _rating == index + 1 ? 0 : index + 1),
                 child: Padding(
                   padding: const EdgeInsets.only(right: 4),
                   child: Icon(
                     index < _rating ? Icons.star : Icons.star_border,
                     size: starSize,
-                    color: index < _rating
-                        ? const Color(0xFFFFC107)
-                        : Colors.grey[400],
+                    color: index < _rating ? const Color(0xFFFFC107) : Colors.grey[400],
                   ),
                 ),
               );
             }),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 20),
 
-          // Divider
-          const Divider(height: 1, color: Color(0xFFE8EAF6)),
-          const SizedBox(height: 16),
-
-          // Title + Add Note
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(
-                'Title',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                  color: _kPrimaryBlue,
-                ),
-              ),
-              GestureDetector(
-                onTap: () => setState(() => _showNoteField = !_showNoteField),
-                child: Text(
-                  'Add Note',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w500,
-                    color: _kPrimaryBlue,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _buildUnderlineField(
-            controller: _titleController,
-            hint: 'Enter title',
-          ),
-          const SizedBox(height: 16),
-
-          // Value
-          _buildLabel('Value'),
-          _buildUnderlineField(
-            controller: _valueController,
-            hint: 'Enter value',
-            keyboardType: TextInputType.number,
-          ),
-
-          // Note (conditional)
-          if (_showNoteField) ...[
-            const SizedBox(height: 16),
-            _buildLabel('Note'),
-            _buildUnderlineField(
-              controller: _noteController,
-              hint: 'Add a note...',
-              maxLines: 3,
+          if (_campaigns.isNotEmpty) ...[
+            _buildLabel('Campaign'),
+            _buildDropdown(
+              value: _campaign.isEmpty ? 'Please Select' : _campaign,
+              items: ['Please Select', ..._campaigns],
+              onChanged: (val) => setState(() => _campaign = (val == null || val == 'Please Select') ? '' : val),
+              prefixIcon: Icons.campaign_outlined,
             ),
+            const SizedBox(height: 20),
           ],
+
+          for (final f in _customFields) ...[
+            _buildCustomField(f),
+            const SizedBox(height: 20),
+          ],
+
+          _buildLabel('Note'),
+          _buildUnderlineField(controller: _noteController, hint: 'e.g. REI EXPO', maxLines: 3),
           const SizedBox(height: 24),
 
-          // Visit Image section
           _buildLabel('Visit Image'),
           const SizedBox(height: 8),
           _buildImageThumbnailsRow(),
@@ -659,54 +618,166 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
     );
   }
 
+  // ─── The company's own lead fields (web: Settings > Custom Fields > Lead) ───
+  Widget _buildCustomField(CustomFieldDef f) {
+    final label = _buildLabel(f.label, required: f.required);
+    final value = _customValues[f.key] ?? '';
+
+    if (_isChoiceField(f)) {
+      final many = f.type == 'checkboxes' || (f.type == 'dropdown' && f.multiple);
+      if (f.type == 'dropdown' && !many) {
+        final opts = [...f.options, if (value.isNotEmpty && !f.options.contains(value)) value];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            label,
+            _buildDropdown(
+              value: value.isEmpty ? 'Please Select' : value,
+              items: ['Please Select', ...opts],
+              onChanged: (v) => setState(() => _customValues[f.key] = (v == null || v == 'Please Select') ? '' : v),
+            ),
+          ],
+        );
+      }
+      final selected = value.isEmpty ? <String>[] : value.split(', ');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          label,
+          const SizedBox(height: 4),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: f.options.map((o) {
+              final on = selected.contains(o);
+              return ChoiceChip(
+                label: Text(o),
+                selected: on,
+                showCheckmark: many,
+                checkmarkColor: Colors.white,
+                selectedColor: _kPrimaryBlue,
+                backgroundColor: const Color(0xFFF5F5F5),
+                labelStyle: TextStyle(color: on ? Colors.white : const Color(0xFF424242), fontSize: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  side: BorderSide(color: on ? _kPrimaryBlue : const Color(0xFFE0E0E0)),
+                ),
+                onSelected: (_) => setState(() {
+                  if (many) {
+                    final next = on ? selected.where((x) => x != o).toList() : [...selected, o];
+                    _customValues[f.key] = next.join(', ');
+                  } else {
+                    _customValues[f.key] = o;
+                  }
+                }),
+              );
+            }).toList(),
+          ),
+        ],
+      );
+    }
+
+    final controller = _customControllers[f.key]!;
+    if (f.type == 'date' || f.type == 'time') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          label,
+          GestureDetector(
+            onTap: () => _pickCustomDateTime(f, controller),
+            child: AbsorbPointer(
+              child: _buildUnderlineField(
+                controller: controller,
+                suffixIcon: f.type == 'date' ? Icons.calendar_month : Icons.access_time,
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        label,
+        _buildUnderlineField(
+          controller: controller,
+          hint: f.type == 'location' ? 'Latitude, Longitude' : null,
+          keyboardType: f.type == 'number' ? const TextInputType.numberWithOptions(decimal: true) : null,
+          maxLines: f.type == 'textarea' ? 3 : 1,
+          onChanged: (v) => _customValues[f.key] = v,
+        ),
+      ],
+    );
+  }
+
+  Future<void> _pickCustomDateTime(CustomFieldDef f, TextEditingController c) async {
+    if (f.type == 'date') {
+      final d = await showDatePicker(
+        context: context,
+        initialDate: DateTime.tryParse(c.text) ?? DateTime.now(),
+        firstDate: DateTime(2000),
+        lastDate: DateTime(2100),
+      );
+      if (d != null) {
+        c.text = DateFormat('yyyy-MM-dd').format(d);
+        _customValues[f.key] = c.text;
+      }
+    } else {
+      final t = await showTimePicker(context: context, initialTime: TimeOfDay.now());
+      if (t != null) {
+        c.text = '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+        _customValues[f.key] = c.text;
+      }
+    }
+  }
+
+  // ─── Photos ────────────────────────────────────────────────────────
   Widget _buildImageThumbnailsRow() {
+    Widget thumb(Widget image, VoidCallback onRemove) => Stack(
+          children: [
+            Container(
+              width: 90,
+              height: 90,
+              margin: const EdgeInsets.only(left: 12),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFE0E0E0)),
+              ),
+              child: ClipRRect(borderRadius: BorderRadius.circular(8), child: image),
+            ),
+            Positioned(
+              top: 4,
+              right: 4,
+              child: GestureDetector(
+                onTap: onRemove,
+                child: Container(
+                  padding: const EdgeInsets.all(4),
+                  decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                  child: const Icon(Icons.close, size: 14, color: Colors.white),
+                ),
+              ),
+            ),
+          ],
+        );
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
           _buildImagePicker(),
-          ..._selectedVisitImages.asMap().entries.map((entry) {
-            final index = entry.key;
-            final image = entry.value;
-            return Stack(
-              children: [
-                Container(
-                  width: 90,
-                  height: 90,
-                  margin: const EdgeInsets.only(left: 12),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFE0E0E0)),
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.memory(
-                      image.bytes,
-                      fit: BoxFit.cover,
-                      cacheWidth: 300,
-                    ),
-                  ),
-                ),
-                Positioned(
-                  top: 4,
-                  right: 4,
-                  child: GestureDetector(
-                    onTap: () => setState(
-                        () => _selectedVisitImages.removeAt(index)),
-                    child: Container(
-                      padding: const EdgeInsets.all(4),
-                      decoration: const BoxDecoration(
-                        color: Colors.black54,
-                        shape: BoxShape.circle,
-                      ),
-                      child: const Icon(Icons.close,
-                          size: 14, color: Colors.white),
-                    ),
-                  ),
-                ),
-              ],
-            );
-          }),
+          for (final url in List<String>.from(_keptImages))
+            thumb(
+              url.startsWith('http')
+                  ? Image.network(url, fit: BoxFit.cover, cacheWidth: 300,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.grey))
+                  : const Icon(Icons.broken_image_outlined, color: Colors.grey),
+              () => setState(() => _keptImages.remove(url)),
+            ),
+          for (final image in List<LeadImageData>.from(_selectedVisitImages))
+            thumb(
+              Image.memory(image.bytes, fit: BoxFit.cover, cacheWidth: 300),
+              () => setState(() => _selectedVisitImages.remove(image)),
+            ),
         ],
       ),
     );
@@ -726,14 +797,10 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
             border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
             borderRadius: BorderRadius.circular(10),
           ),
-          child: Column(
+          child: const Column(
             mainAxisAlignment: MainAxisAlignment.center,
-            children: const [
-              Icon(
-                Icons.add_a_photo_outlined,
-                size: 26,
-                color: _kPrimaryBlue,
-              ),
+            children: [
+              Icon(Icons.add_a_photo_outlined, size: 26, color: _kPrimaryBlue),
               SizedBox(height: 4),
               Text(
                 'Add Photo',
@@ -747,12 +814,9 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
   }
 
   Future<void> _showImageSourceDialog() async {
-    final outerContext = context;
     final source = await showModalBottomSheet<ImageSource>(
-      context: outerContext,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (sheetContext) {
         return SafeArea(
           child: Padding(
@@ -760,13 +824,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'Select Image Source',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+                const Text('Select Image Source', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 16),
                 ListTile(
                   leading: const Icon(Icons.camera_alt_outlined, color: _kPrimaryBlue),
@@ -791,26 +849,17 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
 
   Future<void> _pickImage(ImageSource source) async {
     try {
-      final picked = await _picker.pickImage(
-        source: source,
-      );
+      // a smaller photo uploads quickly on mobile data
+      final picked = await _picker.pickImage(source: source, maxWidth: 1600, imageQuality: 75);
       if (picked != null) {
-        // Read bytes immediately — works on all Android versions (scoped storage safe)
         final bytes = await picked.readAsBytes();
         if (mounted) {
-          setState(() {
-            _selectedVisitImages.add(LeadImageData(
-              path: picked.path,
-              bytes: bytes,
-            ));
-          });
+          setState(() => _selectedVisitImages.add(LeadImageData(path: picked.path, bytes: bytes)));
         }
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to capture image: $e')),
-        );
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to capture image: $e')));
       }
     }
   }
@@ -822,19 +871,8 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
       child: RichText(
         text: TextSpan(
           text: text,
-          style: const TextStyle(
-            fontSize: 13,
-            color: Color(0xFF9E9E9E),
-            fontWeight: FontWeight.w400,
-          ),
-          children: required
-              ? [
-                  const TextSpan(
-                    text: ' *',
-                    style: TextStyle(color: Colors.red),
-                  ),
-                ]
-              : null,
+          style: const TextStyle(fontSize: 13, color: Color(0xFF9E9E9E), fontWeight: FontWeight.w400),
+          children: required ? [const TextSpan(text: ' *', style: TextStyle(color: Colors.red))] : null,
         ),
       ),
     );
@@ -846,53 +884,29 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
     IconData? suffixIcon,
     TextInputType? keyboardType,
     String? Function(String?)? validator,
+    ValueChanged<String>? onChanged,
     int maxLines = 1,
+    bool capitalize = false,
   }) {
     return TextFormField(
       controller: controller,
-      keyboardType: keyboardType,
+      keyboardType: maxLines > 1 ? TextInputType.multiline : keyboardType,
+      textCapitalization: capitalize ? TextCapitalization.characters : TextCapitalization.none,
       validator: validator,
+      onChanged: onChanged,
       maxLines: maxLines,
-      style: const TextStyle(
-        fontSize: 16,
-        color: Color(0xFF212121),
-        fontWeight: FontWeight.w500,
-      ),
+      minLines: 1,
+      style: const TextStyle(fontSize: 16, color: Color(0xFF212121), fontWeight: FontWeight.w500),
       decoration: InputDecoration(
         hintText: hint,
-        hintStyle: TextStyle(
-          fontSize: 15,
-          color: Colors.grey[400],
-          fontWeight: FontWeight.w400,
-        ),
-        suffixIcon: suffixIcon != null
-            ? Icon(suffixIcon, color: Colors.grey[400], size: 22)
-            : null,
+        hintStyle: TextStyle(fontSize: 15, color: Colors.grey[400], fontWeight: FontWeight.w400),
+        suffixIcon: suffixIcon != null ? Icon(suffixIcon, color: Colors.grey[400], size: 22) : null,
         filled: false,
-        border: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Color(0xFFE0E0E0)),
-        ),
-        enabledBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Color(0xFFE0E0E0)),
-        ),
-        focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: _kPrimaryBlue, width: 2),
-        ),
+        border: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFE0E0E0))),
+        enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFE0E0E0))),
+        focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: _kPrimaryBlue, width: 2)),
         contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
       ),
-    );
-  }
-
-  Widget _buildReferenceField({
-    required String value,
-    required List<String> items,
-    required ValueChanged<String?> onChanged,
-  }) {
-    return _buildDropdown(
-      value: value,
-      items: items,
-      onChanged: onChanged,
-      prefixIcon: Icons.badge_outlined,
     );
   }
 
@@ -922,21 +936,13 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
                     child: Row(
                       children: [
                         if (prefixIcon != null) ...[
-                          Icon(
-                            prefixIcon,
-                            size: 18,
-                            color: _kPrimaryBlue,
-                          ),
+                          Icon(prefixIcon, size: 18, color: _kPrimaryBlue),
                           const SizedBox(width: 10),
                         ],
                         Expanded(
                           child: Text(
                             item,
-                            style: const TextStyle(
-                              fontSize: 15,
-                              color: Color(0xFF1E293B),
-                              fontWeight: FontWeight.w500,
-                            ),
+                            style: const TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500),
                             overflow: TextOverflow.ellipsis,
                           ),
                         ),
@@ -953,49 +959,40 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
   // ─── Bottom Button ─────────────────────────────────────────────────
   Widget _buildBottomButton() {
     final media = MediaQuery.of(context);
-    final screenWidth = media.size.width;
-    final hPad = (screenWidth * 0.05).clamp(14.0, 24.0);
+    final hPad = (media.size.width * 0.05).clamp(14.0, 24.0);
     final btnHeight = (media.size.height * 0.06).clamp(46.0, 52.0);
 
     return Container(
       padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 14),
       decoration: BoxDecoration(
         color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, -4),
-          ),
-        ],
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.05), blurRadius: 10, offset: const Offset(0, -4))],
       ),
       child: SizedBox(
         width: double.infinity,
         height: btnHeight,
         child: ElevatedButton(
-          onPressed: _currentStep == 0 ? _goToNextStep : _saveLead,
+          onPressed: _isSaving ? null : (_currentStep == 0 ? _goToNextStep : _saveLead),
           style: ElevatedButton.styleFrom(
             backgroundColor: _kPrimaryBlue,
             foregroundColor: Colors.white,
+            disabledBackgroundColor: _kPrimaryBlue.withValues(alpha: 0.6),
             elevation: 0,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-            textStyle: const TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-            ),
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+            textStyle: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
           ),
-          child: _currentStep == 0
-              ? const Text('Next')
-              : const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.check, size: 20),
-                    SizedBox(width: 8),
-                    Text('Save'),
-                  ],
-                ),
+          child: _isSaving
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+              : _currentStep == 0
+                  ? const Text('Next')
+                  : Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(Icons.check, size: 20),
+                        const SizedBox(width: 8),
+                        Text(_isEdit ? 'Update Lead' : 'Save'),
+                      ],
+                    ),
         ),
       ),
     );
@@ -1012,49 +1009,90 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
     final picked = await showDatePicker(
       context: context,
       initialDate: _selectedDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2030),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: _kPrimaryBlue,
-            ),
-          ),
-          child: child!,
-        );
-      },
+      firstDate: DateTime(2015),
+      lastDate: DateTime(2035),
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(colorScheme: const ColorScheme.light(primary: _kPrimaryBlue)),
+        child: child!,
+      ),
     );
     if (picked != null) {
       setState(() => _selectedDate = picked);
     }
   }
 
-  void _saveLead() {
-    final leadData = {
+  Future<void> _saveLead() async {
+    for (final f in _customFields) {
+      if (f.required && (_customValues[f.key] ?? '').trim().isEmpty) {
+        _showError('Please fill ${f.label}.');
+        return;
+      }
+    }
+
+    final phone = _phoneController.text.trim();
+    final existing = widget.existing;
+    setState(() => _isSaving = true);
+
+    // same rule as the web portal: one mobile number = one lead / customer
+    // (an old lead keeps its number; only a new or changed number is checked)
+    if (phone.isNotEmpty && (existing == null || phone != existing.phone.trim())) {
+      final owner = await CrmListsService.phoneOwner(phone, excludeLeadId: existing?.id);
+      if (!mounted) return;
+      if (owner != null) {
+        setState(() => _isSaving = false);
+        _showError('This mobile number is already used by $owner. One number can have only one lead / customer.');
+        return;
+      }
+    }
+
+    // photos go to the shared file store first, so the lead saves their web links
+    final images = <String>[..._keptImages];
+    try {
+      for (final img in _selectedVisitImages) {
+        images.add(await CrmListsService.uploadLeadImage(img.bytes, img.path.split('/').last));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      _showError('Could not upload the photo. Please check the internet and try again.');
+      return;
+    }
+    if (!mounted) return;
+
+    final name = _nameController.text.trim();
+    final company = _companyController.text.trim();
+    final custom = <String, dynamic>{
+      ...?existing?.customFields,
+      for (final f in _customFields) f.key: (_customValues[f.key] ?? '').trim(),
+    };
+    final data = <String, dynamic>{
       'staffName': _selectedStaff,
-      'name': _nameController.text.trim(),
-      'company': _companyController.text.trim(),
-      'phone': _phoneController.text.trim(),
+      'name': name.isNotEmpty ? name : company,
+      'company': company,
+      'phone': phone,
       'email': _emailController.text.trim(),
       'website': _websiteController.text.trim(),
-      'gst': _gstController.text.trim(),
-      'territory': _selectedTerritory == 'Please Select' ? '' : _selectedTerritory,
+      'gst': _gstController.text.trim().toUpperCase(),
+      'latLong': _latLongController.text.trim(),
       'address': _addressController.text.trim(),
       'city': _cityController.text.trim(),
       'state': _stateController.text.trim(),
       'pincode': _pincodeController.text.trim(),
       'country': _countryController.text.trim(),
       'date': _selectedDate,
-      'source': _selectedSource,
-      'stage': _selectedStage,
+      'sourceKey': _sourceKey,
+      'stageKey': _selectedStageKey,
       'rating': _rating,
-      'title': _titleController.text.trim(),
-      'value': double.tryParse(_valueController.text.trim()) ?? 0.0,
+      'campaign': _campaign,
+      'customFields': custom,
       'note': _noteController.text.trim(),
-      'visitImages': _selectedVisitImages.map((e) => e.path).toList(),
+      'visitImages': images,
     };
 
-    context.read<LeadBloc>().add(CreateLeadEvent(leadData));
+    if (existing != null) {
+      context.read<LeadDetailBloc>().add(UpdateLeadStageEvent(existing.id, data));
+    } else {
+      context.read<LeadBloc>().add(CreateLeadEvent(data));
+    }
   }
 }

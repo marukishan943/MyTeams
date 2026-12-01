@@ -15,6 +15,9 @@ class CustomerModel extends Customer {
     super.gst,
     super.territory,
     super.address,
+    super.street,
+    super.area,
+    super.latLong,
     super.city,
     super.state,
     super.pincode,
@@ -40,6 +43,9 @@ class CustomerModel extends Customer {
       gst: customer.gst,
       territory: customer.territory,
       address: customer.address,
+      street: customer.street,
+      area: customer.area,
+      latLong: customer.latLong,
       city: customer.city,
       state: customer.state,
       pincode: customer.pincode,
@@ -66,6 +72,12 @@ class CustomerModel extends Customer {
       gst: json['gst']?.toString() ?? '',
       territory: json['territory']?.toString() ?? '',
       address: json['address']?.toString() ?? '',
+      // older records keep the whole address in `address`; the web shows it in Street so nothing is lost
+      street: (json['street']?.toString() ?? '').isNotEmpty || (json['area']?.toString() ?? '').isNotEmpty
+          ? (json['street']?.toString() ?? '')
+          : (json['address']?.toString() ?? ''),
+      area: json['area']?.toString() ?? '',
+      latLong: json['lat_long']?.toString() ?? '',
       city: json['city']?.toString() ?? '',
       state: json['state']?.toString() ?? '',
       pincode: json['pincode']?.toString() ?? '',
@@ -97,7 +109,13 @@ class CustomerModel extends Customer {
       'status': status,
       'gst': gst,
       'territory': territory,
-      'address': address,
+      // web rule: address = "street, area"
+      'address': (street.trim().isNotEmpty || area.trim().isNotEmpty)
+          ? [street.trim(), area.trim()].where((e) => e.isNotEmpty).join(', ')
+          : address,
+      'street': street,
+      'area': area,
+      'lat_long': latLong,
       'city': city,
       'state': state,
       'pincode': pincode,

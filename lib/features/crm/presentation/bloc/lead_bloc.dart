@@ -1,4 +1,5 @@
 import 'package:flutter_bloc/flutter_bloc.dart';
+import '../../../../core/services/lead_stages_service.dart';
 import '../../domain/entities/lead.dart';
 import '../../domain/entities/lead_enums.dart';
 import '../../domain/entities/lead_stats.dart';
@@ -25,8 +26,11 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
     emit(const LeadLoading());
     try {
       final allLeads = await leadRepository.getLeads();
-      final openLeads = allLeads.where((l) => !l.isClosed).toList();
-      final closedLeads = allLeads.where((l) => l.isClosed).toList();
+      // open / closed follows the stage's setting, exactly like the web's lead list
+      // (the saved is_closed flag is out of date on older leads)
+      final stages = LeadStagesService.instance;
+      final openLeads = allLeads.where((l) => !stages.isClosed(l.stageCode)).toList();
+      final closedLeads = allLeads.where((l) => stages.isClosed(l.stageCode)).toList();
       final stats = await leadRepository.getLeadStats();
 
       emit(LeadsLoaded(
@@ -76,12 +80,17 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
         country: data['country'] ?? 'India',
         date: data['date'] ?? DateTime.now(),
         source: data['source'] ?? LeadSource.call,
-        stage: data['stage'] ?? LeadStage.newLead,
+        sourceKey: data['sourceKey'] ?? '',
+        stage: data['stage'] ?? LeadStage.fromKey(data['stageKey'] ?? '') ?? LeadStage.newLead,
+        stageKey: data['stageKey'] ?? (data['stage'] is LeadStage ? (data['stage'] as LeadStage).name : LeadStagesService.instance.defaultKey),
         rating: data['rating'] ?? 0,
         title: data['title'] ?? '',
         value: data['value'] ?? 0.0,
         note: data['note'] ?? '',
         visitImages: data['visitImages'] ?? const <String>[],
+        latLong: data['latLong'] ?? '',
+        campaign: data['campaign'] ?? '',
+        customFields: data['customFields'] ?? const <String, dynamic>{},
         createdAt: DateTime.now(),
         updatedAt: DateTime.now(),
       );
@@ -109,7 +118,8 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
         gst: data['gst'] ?? existing.gst,
         territory: data['territory'] ?? existing.territory,
         source: data['source'] ?? existing.source,
-        stage: data['stage'] ?? existing.stage,
+        stage: data['stage'],
+        stageKey: data['stageKey'],
         rating: data['rating'] ?? existing.rating,
         title: data['title'] ?? existing.title,
         value: data['value'] ?? existing.value,
@@ -168,7 +178,8 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
 
     // 3. Stage Filter ('All', 'New', 'Contacted', 'Proposal Sent', 'Disqualified', 'Converted')
     if (stage.isNotEmpty && stage.toLowerCase() != 'all') {
-      if (lead.stage.displayName.toLowerCase() != stage.toLowerCase()) {
+      if (LeadStagesService.instance.of(lead.stageCode).name.toLowerCase() != stage.toLowerCase() &&
+          lead.stageCode.toLowerCase() != stage.toLowerCase()) {
         return false;
       }
     }
@@ -218,6 +229,7 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
             filteredAll.where((l) => l.stage == LeadStage.disqualified).length,
         convertedCount:
             filteredAll.where((l) => l.stage == LeadStage.converted).length,
+        byStage: _countByStage(filteredAll),
       );
 
       emit(current.copyWith(
@@ -263,6 +275,7 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
             filteredAll.where((l) => l.stage == LeadStage.disqualified).length,
         convertedCount:
             filteredAll.where((l) => l.stage == LeadStage.converted).length,
+        byStage: _countByStage(filteredAll),
       );
 
       emit(current.copyWith(
@@ -277,5 +290,14 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
   Future<void> _onRefreshLeads(
       RefreshLeads event, Emitter<LeadState> emit) async {
     add(const LoadLeads());
+  }
+
+  /// leads per stage key (every stage the company uses)
+  Map<String, int> _countByStage(List<Lead> leads) {
+    final m = <String, int>{};
+    for (final l in leads) {
+      m[l.stageCode] = (m[l.stageCode] ?? 0) + 1;
+    }
+    return m;
   }
 }

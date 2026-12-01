@@ -1,5 +1,8 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
+import '../bloc/lead_event.dart';
+import '../../../../core/services/lead_conversion_service.dart';
+import '../../../../core/services/lead_stages_service.dart';
 import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -7,7 +10,6 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/entities/lead.dart';
-import '../../domain/entities/lead_enums.dart';
 import '../../domain/entities/lead_note.dart';
 import '../../domain/entities/lead_visit.dart';
 import '../../domain/entities/lead_task.dart';
@@ -21,7 +23,7 @@ import 'add_visit_screen.dart';
 import 'visit_detail_screen.dart';
 import 'add_task_screen.dart';
 import 'task_detail_screen.dart';
-import 'edit_lead_screen.dart';
+import 'add_lead_screen.dart';
 import 'add_order_screen.dart';
 import 'add_invoice_screen.dart';
 import 'order_detail_screen.dart';
@@ -177,7 +179,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                         MaterialPageRoute(
                           builder: (_) => BlocProvider.value(
                             value: context.read<LeadDetailBloc>(),
-                            child: EditLeadScreen(lead: lead),
+                            child: AddLeadScreen(existing: lead),
                           ),
                         ),
                       );
@@ -201,6 +203,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
         bottom: TabBar(
           controller: _tabController,
           isScrollable: true,
+          tabAlignment: TabAlignment.start,
           indicatorColor: Colors.white,
           indicatorWeight: 3,
           labelColor: Colors.white,
@@ -271,7 +274,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
 
   Widget? _buildLeadTabFABs(BuildContext context, LeadDetailLoaded state) {
     final isClosedOrConverted =
-        state.lead.isClosed || state.lead.stage == LeadStage.converted;
+        LeadStagesService.instance.isClosed(state.lead.stageCode);
 
     if (isClosedOrConverted) {
       return null;
@@ -475,17 +478,17 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                           vertical: 6,
                         ),
                         decoration: BoxDecoration(
-                          color: lead.stage.backgroundColor,
+                          color: LeadStagesService.instance.of(lead.stageCode).background,
                           borderRadius: BorderRadius.circular(6),
                         ),
                         child: FittedBox(
                           fit: BoxFit.scaleDown,
                           child: Text(
-                            lead.stage.displayName,
+                            LeadStagesService.instance.of(lead.stageCode).name,
                             style: TextStyle(
                               fontSize: isSmall ? 12 : 14,
                               fontWeight: FontWeight.w600,
-                              color: lead.stage.color,
+                              color: LeadStagesService.instance.of(lead.stageCode).color,
                             ),
                           ),
                         ),
@@ -1400,7 +1403,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
       );
     }
 
-    final currencyFormat = NumberFormat.currency(symbol: '₹', decimalDigits: 0);
+    final currencyFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
     final double totalDue = orders
         .where((o) => o.status != OrderStatus.cancelled && 
                       o.status != OrderStatus.converted && 
@@ -1691,28 +1694,28 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
-                children: LeadStage.values.map((stage) {
-                  final isSelected = lead.stage == stage;
+                children: LeadStagesService.instance.stages.map((stage) {
+                  final isSelected = lead.stageCode == stage.key;
                   return GestureDetector(
                     onTap: () {
                       Navigator.pop(ctx);
                       context.read<LeadDetailBloc>().add(
                             UpdateLeadStageEvent(
-                                lead.id, {'stage': stage}),
+                                lead.id, {'stageKey': stage.key}),
                           );
                     },
                     child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 10),
                       decoration: BoxDecoration(
-                        color: stage.backgroundColor,
+                        color: stage.background,
                         borderRadius: BorderRadius.circular(20),
                         border: isSelected
                             ? Border.all(color: stage.color, width: 2)
                             : null,
                       ),
                       child: Text(
-                        stage.displayName,
+                        stage.name,
                         style: TextStyle(
                           fontSize: 13,
                           fontWeight: FontWeight.w600,
@@ -1752,15 +1755,29 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
 
   Future<void> _showConvertToCustomerDialog(BuildContext context, Lead lead) async {
     final bloc = context.read<LeadDetailBloc>();
+    final messenger = ScaffoldMessenger.of(context);
     final ok = await AppDialogs.confirm(
       context,
       title: 'Convert to Customer',
-      message: 'Convert "${lead.name}" to a customer? The lead will be marked as converted.',
+      message: 'Create a customer from "${lead.name}" and mark the lead as converted?',
       confirmText: 'Convert',
       icon: Icons.person_add_alt_1_outlined,
     );
-    if (ok) {
-      bloc.add(UpdateLeadStageEvent(lead.id, {'stage': LeadStage.converted, 'isClosed': true}));
+    if (!ok) return;
+    try {
+      // same steps as the web portal: create / reuse the customer, link it, converted stage
+      final number = await LeadConversionService.convert(lead.id);
+      bloc.add(LoadLeadDetail(lead.id));
+      bloc.leadBloc.add(const LoadLeads());
+      messenger.showSnackBar(SnackBar(
+        content: Text('Lead #${lead.leadNumber} converted to customer #$number.'),
+        backgroundColor: const Color(0xFF2E7D32),
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(e.toString().replaceFirst('Exception: ', '')),
+        backgroundColor: Colors.red,
+      ));
     }
   }
 

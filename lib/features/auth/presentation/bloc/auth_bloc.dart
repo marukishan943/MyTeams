@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../../core/services/lead_stages_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/services/role_permission_service.dart';
 import '../../domain/entities/app_user.dart';
@@ -42,9 +43,12 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
       final company = await _authRepository.verifyAccess();
       if (company != null) RolePermissionService.instance.setCompanyName(company);
       await RolePermissionService.instance.syncPermissions();
+      // the company's lead stages (names, colours, open / closed), as set on the web portal
+      await LeadStagesService.instance.load();
       emit(Authenticated(user: user));
     } catch (e) {
       RolePermissionService.instance.clear();
+      LeadStagesService.instance.clear();
       emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));
     }
   }
@@ -56,6 +60,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     final user = event.user;
     if (user == null) {
       RolePermissionService.instance.clear();
+      LeadStagesService.instance.clear();
       emit(Unauthenticated());
       return;
     }
@@ -108,6 +113,7 @@ class AuthBloc extends Bloc<AuthEvent, AuthState> {
     try {
       await _authRepository.signOut();
       RolePermissionService.instance.clear();
+      LeadStagesService.instance.clear();
       emit(Unauthenticated());
     } catch (e) {
       emit(AuthFailure(errorMessage: e.toString().replaceAll('Exception: ', '')));

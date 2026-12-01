@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../../data/models/lead_order_model.dart';
 import '../../domain/entities/lead.dart';
 import '../../domain/entities/lead_order.dart';
 import '../bloc/lead_detail_bloc.dart';
@@ -10,6 +12,8 @@ import '../bloc/lead_detail_state.dart';
 import 'add_order_screen.dart';
 import 'add_invoice_screen.dart';
 import 'add_payment_screen.dart';
+import '../widgets/sales_doc_extras.dart';
+import '../../../../core/services/role_permission_service.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -53,12 +57,26 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     super.dispose();
   }
 
+  /// Fresh copy of this document with its payments (a customer's document has no lead to reload).
+  Future<void> _reloadOrder() async {
+    try {
+      final row = await Supabase.instance.client
+          .from('lead_orders')
+          .select('*, order_payments(*)')
+          .eq('id', _currentOrder.id)
+          .maybeSingle();
+      if (row != null && mounted) {
+        setState(() => _currentOrder = LeadOrderModel.fromJson(row));
+      }
+    } catch (_) {}
+  }
+
   bool get _isProforma => _currentOrder.type == 'proforma_invoice';
   bool get _isInvoice => _currentOrder.type == 'invoice';
 
   @override
   Widget build(BuildContext context) {
-    final currencyFormat = NumberFormat.currency(symbol: '₹', decimalDigits: 0);
+    final currencyFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
 
     return BlocListener<LeadDetailBloc, LeadDetailState>(
       listener: (context, state) {
@@ -67,6 +85,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
           if (found.isNotEmpty) {
             setState(() => _currentOrder = found.first);
           }
+        } else if (state is LeadDetailOperationSuccess) {
+          _reloadOrder();
         }
       },
       child: _isProforma
@@ -80,7 +100,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                   onPressed: () => Navigator.pop(context),
                 ),
                 title: Text(
-                  'Proforma Invoice #${_currentOrder.orderNumber}',
+                  _currentOrder.docNumber,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -112,9 +132,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                   onPressed: () => Navigator.pop(context),
                 ),
                 title: Text(
-                  _isInvoice
-                      ? 'Invoice #${_currentOrder.orderNumber}'
-                      : 'Order #${_currentOrder.orderNumber}',
+                  _currentOrder.docNumber,
                   style: const TextStyle(
                     color: Colors.white,
                     fontSize: 18,
@@ -250,13 +268,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    // Lead Name with Filter/Icon
-                    const Icon(
-                      Icons.filter_alt,
-                      color: Color(0xFF1A237E),
-                      size: 24,
-                    ),
-                    const SizedBox(width: 8),
+                    // party (lead or customer) name
                     Expanded(
                       child: Text(
                         widget.lead.name,
@@ -522,6 +534,25 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
             ),
           ),
 
+          // GST
+          Container(
+            color: const Color(0xFFF9FAFC),
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'Tax (GST)',
+                  style: TextStyle(fontSize: 15, color: Colors.grey[700], fontWeight: FontWeight.w500),
+                ),
+                Text(
+                  currencyFormat.format(_currentOrder.items.fold<double>(0, (t, e) => t + e.taxAmount)),
+                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Color(0xFF212121)),
+                ),
+              ],
+            ),
+          ),
+
           // Total Bar
           Container(
             color: const Color(0xFFE8EAF6),
@@ -744,7 +775,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     final ok = await AppDialogs.confirm(
       context,
       title: 'Delete $itemTypeTitle',
-      message: 'Delete $itemTypeTitle #${_currentOrder.orderNumber}? This cannot be undone.',
+      message: 'Delete $itemTypeTitle ${_currentOrder.docNumber}? This cannot be undone.',
       confirmText: 'Delete',
       icon: Icons.delete_outline_rounded,
       destructive: true,
@@ -826,36 +857,53 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
       content = 'Are you sure you want to convert this document?';
     }
 
-    final confirm = await AppDialogs.confirm(
-      context,
-      title: title,
-      message: content,
-      confirmText: 'Convert',
-      icon: Icons.swap_horiz_rounded,
-    );
+    // web: converting a Proforma Invoice asks how the new invoice is dispatched
+    String? dispatchChoice;
+    final bool confirm;
+    if (toInvoice) {
+      dispatchChoice = await SalesDocs.askConvertToInvoice(context);
+      confirm = dispatchChoice != null;
+    } else {
+      confirm = await AppDialogs.confirm(
+        context,
+        title: title,
+        message: content,
+        confirmText: 'Convert',
+        icon: Icons.swap_horiz_rounded,
+      );
+    }
 
-    if (confirm == true && mounted) {
+    if (confirm && mounted) {
       final bloc = context.read<LeadDetailBloc>();
+      final nav = Navigator.of(context);
       final now = DateTime.now();
-      final randomNum = (1000 + (now.millisecondsSinceEpoch % 9000)).toString();
+      final newType = toInvoice ? 'invoice' : 'order';
+      final settings = await SalesDocSettings.load();
+      final by = RolePermissionService.instance.userName;
 
+      // same as the web: the next number of the new type (empty -> the database assigns it), today's date
       final newOrder = _currentOrder.copyWith(
-        id: now.millisecondsSinceEpoch.toString(),
-        orderNumber: randomNum,
-        type: toInvoice ? 'invoice' : 'order',
+        id: '',
+        orderNumber: '',
+        type: newType,
+        idPrefix: settings.prefixFor(newType),
         status: OrderStatus.open,
+        date: DateTime(now.year, now.month, now.day),
         payments: const [],
         createdAt: now,
+        dispatch: toInvoice ? SalesDocs.newDispatch(dispatchChoice ?? 'department', by) : null,
+        clearDispatch: !toInvoice,
+        createdByName: by,
       );
 
       if (_isProforma) {
         final updatedCurrent = _currentOrder.copyWith(status: OrderStatus.converted);
         bloc.add(UpdateOrderEvent(updatedCurrent));
       }
-      
+
       bloc.add(AddOrderEvent(newOrder));
 
-      Navigator.pop(context);
+      nav.pop();
     }
   }
 

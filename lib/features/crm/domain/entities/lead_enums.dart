@@ -42,6 +42,14 @@ enum LeadStage {
   disqualified,
   converted;
 
+  /// the built-in stage with this key, or null for a company's own stage (e.g. 'hold')
+  static LeadStage? fromKey(String key) {
+    for (final s in LeadStage.values) {
+      if (s.name.toLowerCase() == key.toLowerCase()) return s;
+    }
+    return null;
+  }
+
   String get displayName {
     switch (this) {
       case LeadStage.newLead:

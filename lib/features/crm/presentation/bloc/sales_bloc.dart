@@ -81,44 +81,53 @@ class SalesBloc extends Bloc<SalesEvent, SalesState> {
     try {
       final client = Supabase.instance.client;
 
-      // Fetch all orders with their payments in one query
-      final ordersResponse = await client
-          .from('lead_orders')
-          .select('*, order_payments(*)')
-          .order('created_at', ascending: false);
-
-      // Fetch lead names (cache them to avoid re-fetching on every realtime ping)
-      if (_cachedLeadNames.isEmpty || event is LoadSales) {
-        final leadsResponse = await client
-            .from('leads')
-            .select('id, name, company');
-
-        _cachedLeadNames = {};
-        for (final lead in leadsResponse as List) {
-          final id = lead['id'].toString();
-          final name = lead['name']?.toString() ?? '';
-          final company = lead['company']?.toString() ?? '';
-          _cachedLeadNames[id] = company.isNotEmpty ? '$name, $company' : name;
-        }
-
-        try {
-          final customersResponse = await client
-              .from('customers')
-              .select('id, name, company');
-
-          for (final customer in customersResponse as List) {
-            final id = customer['id'].toString();
-            final name = customer['name']?.toString() ?? '';
-            final company = customer['company']?.toString() ?? '';
-            _cachedLeadNames[id] =
-                company.isNotEmpty ? '$name, $company' : name;
-          }
-        } catch (_) {}
+      // All documents with their payments, read in pages (one request returns at most 1000 rows)
+      final rows = <dynamic>[];
+      for (var from = 0;; from += 1000) {
+        final page = await client
+            .from('lead_orders')
+            .select('*, order_payments(*)')
+            .order('created_at', ascending: false)
+            .range(from, from + 999) as List<dynamic>;
+        rows.addAll(page);
+        if (page.length < 1000) break;
       }
-
-      final allOrders = (ordersResponse as List)
+      final allOrders = rows
           .map((e) => LeadOrderModel.fromJson(e as Map<String, dynamic>))
           .toList();
+
+      // Names of only the leads / customers these documents belong to (a company can have thousands of leads)
+      final missing = <String>{
+        for (final o in allOrders) ...[
+          if (o.leadId.isNotEmpty && !_cachedLeadNames.containsKey(o.leadId)) o.leadId,
+          if (o.customerId.isNotEmpty && !_cachedLeadNames.containsKey(o.customerId)) o.customerId,
+        ]
+      }.toList();
+      if (event is LoadSales || missing.isNotEmpty) {
+        final ids = event is LoadSales
+            ? <String>{for (final o in allOrders) ...[if (o.leadId.isNotEmpty) o.leadId, if (o.customerId.isNotEmpty) o.customerId]}.toList()
+            : missing;
+        for (final table in ['leads', 'customers']) {
+          for (var i = 0; i < ids.length; i += 150) {
+            try {
+              final chunk = ids.sublist(i, i + 150 > ids.length ? ids.length : i + 150);
+              final res = await client.from(table).select('id, name, company').inFilter('id', chunk) as List<dynamic>;
+              for (final r in res) {
+                final name = r['name']?.toString() ?? '';
+                final company = r['company']?.toString() ?? '';
+                _cachedLeadNames[r['id'].toString()] = company.isNotEmpty && company != name ? '$name, $company' : name;
+              }
+            } catch (_) {}
+          }
+        }
+      }
+      // documents whose party could not be read still show the name saved on them
+      for (final o in allOrders) {
+        final key = o.leadId.isNotEmpty ? o.leadId : o.customerId;
+        if (key.isNotEmpty && !_cachedLeadNames.containsKey(key) && o.referenceName.isNotEmpty) {
+          _cachedLeadNames[key] = o.referenceName;
+        }
+      }
 
       final orders =
           allOrders.where((o) => o.type == 'order').toList();

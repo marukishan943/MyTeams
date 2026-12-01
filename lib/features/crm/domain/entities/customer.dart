@@ -14,6 +14,10 @@ class Customer extends Equatable {
   final String gst;
   final String territory;
   final String address;
+  /// web: Address Details > Street / Area / Location
+  final String street;
+  final String area;
+  final String latLong;
   final String city;
   final String state;
   final String pincode;
@@ -37,6 +41,9 @@ class Customer extends Equatable {
     this.gst = '',
     this.territory = '',
     this.address = '',
+    this.street = '',
+    this.area = '',
+    this.latLong = '',
     this.city = '',
     this.state = '',
     this.pincode = '',
@@ -61,6 +68,9 @@ class Customer extends Equatable {
     String? gst,
     String? territory,
     String? address,
+    String? street,
+    String? area,
+    String? latLong,
     String? city,
     String? state,
     String? pincode,
@@ -84,6 +94,9 @@ class Customer extends Equatable {
       gst: gst ?? this.gst,
       territory: territory ?? this.territory,
       address: address ?? this.address,
+      street: street ?? this.street,
+      area: area ?? this.area,
+      latLong: latLong ?? this.latLong,
       city: city ?? this.city,
       state: state ?? this.state,
       pincode: pincode ?? this.pincode,
@@ -110,6 +123,9 @@ class Customer extends Equatable {
         gst,
         territory,
         address,
+        street,
+        area,
+        latLong,
         city,
         state,
         pincode,

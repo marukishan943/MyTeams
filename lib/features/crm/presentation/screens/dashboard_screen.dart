@@ -436,15 +436,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
             letterSpacing: 1,
           ),
         ),
-        actions: [
-          // changing which modules the whole company sees is an Admin job
-          if (RolePermissionService.instance.isAdmin)
-            IconButton(
-              icon: const Icon(Icons.tune_outlined, color: Colors.white),
-              tooltip: 'Customize Modules',
-              onPressed: _showCustomizeModulesBottomSheet,
-            ),
-        ],
       ),
       body: ListenableBuilder(
         listenable: RolePermissionService.instance,
@@ -469,8 +460,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 if (_crmItems(context).isNotEmpty) ...[
                   _buildSection(context, title: 'CRM', items: _crmItems(context)),
                   const SizedBox(height: 12),
-                ] else
-                  _noModules(),
+                ],
+                if (_hrmItems(context).isNotEmpty) ...[
+                  _buildSection(context, title: 'HRM', items: _hrmItems(context)),
+                  const SizedBox(height: 12),
+                ],
+                if (_crmItems(context).isEmpty && _hrmItems(context).isEmpty) _noModules(),
                 const SizedBox(height: 32),
               ],
             ),
@@ -492,6 +487,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _DashboardItem(icon: Icons.person_pin_outlined, label: 'Customers', onTap: () => context.push('/customers')),
       if (_moduleVisibility['sales'] != false && perms.canOpenSales)
         _DashboardItem(icon: Icons.attach_money_outlined, label: 'Sales', onTap: () => context.push('/sales')),
+    ];
+  }
+
+  /// HRM tiles this user may open
+  List<_DashboardItem> _hrmItems(BuildContext context) {
+    final perms = RolePermissionService.instance;
+    return [
+      if (_moduleVisibility['expenses'] != false && perms.canViewModule('expenses'))
+        _DashboardItem(icon: Icons.receipt_long_outlined, label: 'Expenses', onTap: () => context.push('/expenses')),
     ];
   }
 
@@ -806,6 +810,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () {
                       Navigator.pop(context);
                       context.push('/sales');
+                    },
+                  ),
+                if (_moduleVisibility['expenses'] != false && RolePermissionService.instance.canViewModule('expenses'))
+                  _buildDrawerTile(
+                    icon: Icons.receipt_long_outlined,
+                    title: 'Expenses',
+                    onTap: () {
+                      Navigator.pop(context);
+                      context.push('/expenses');
                     },
                   ),
                 if (RolePermissionService.instance.isAdmin)

@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/crm_lists_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -18,8 +20,13 @@ class CustomerImageData {
   CustomerImageData({required this.path, required this.bytes});
 }
 
+/// Add Customer and Edit Customer: the same fields as the web portal's customer form
+/// (plus photo upload, which field staff use on the phone).
 class AddCustomerScreen extends StatefulWidget {
-  const AddCustomerScreen({super.key});
+  /// set = edit this customer (same form and checks as adding)
+  final Customer? existing;
+
+  const AddCustomerScreen({super.key, this.existing});
 
   @override
   State<AddCustomerScreen> createState() => _AddCustomerScreenState();
@@ -27,76 +34,163 @@ class AddCustomerScreen extends StatefulWidget {
 
 class _AddCustomerScreenState extends State<AddCustomerScreen> {
   final _formKey = GlobalKey<FormState>();
+  bool _isSaving = false;
 
-  String _selectedStaff = '';
+  // ─── Basic Details ──────────────────────────────────────────────────
+  final _idController = TextEditingController();
+  /// next free ID, shown as a hint (an empty ID is numbered by the database, like the web's next number)
+  String _nextId = '';
   final _nameController = TextEditingController();
   final _companyController = TextEditingController();
+  String _selectedStaff = '';
+  List<String> _staffList = [];
   final _phoneController = TextEditingController();
+  /// web: "Apply Formatting" - keep digits only and remove +91 / leading 0
+  bool _applyFormatting = true;
+  bool _phoneOptional = false;
   final _emailController = TextEditingController();
   final _websiteController = TextEditingController();
-  String _selectedCategory = 'Retailer'; // 'Retailer', 'Distributor', 'Other'
+  String _selectedCategory = '';
+  /// categories from the web portal's Settings > Customer Categories
+  List<String> _categoryList = [];
   final _gstController = TextEditingController();
-  String _selectedTerritory = 'Please Select';
 
+  // ─── Address Details ────────────────────────────────────────────────
   bool _showAddressDetails = false;
-  final _addressController = TextEditingController();
+  final _latLongController = TextEditingController();
+  final _streetController = TextEditingController();
+  final _areaController = TextEditingController();
   final _cityController = TextEditingController();
   final _stateController = TextEditingController();
   final _pincodeController = TextEditingController();
   final _countryController = TextEditingController(text: 'India');
 
+  // ─── Photos ─────────────────────────────────────────────────────────
   final ImagePicker _picker = ImagePicker();
   final List<CustomerImageData> _selectedVisitImages = [];
-
-  List<String> _staffList = [];
+  List<String> _keptImages = [];
 
   @override
   void initState() {
     super.initState();
-    _fetchAdminUsers();
+    final c = widget.existing;
+    if (c != null) {
+      _idController.text = c.customerNumber;
+      _selectedStaff = c.staffName;
+      _nameController.text = c.name;
+      _companyController.text = c.company;
+      _phoneController.text = c.phone;
+      _emailController.text = c.email;
+      _websiteController.text = c.website;
+      _selectedCategory = c.category;
+      _gstController.text = c.gst;
+      _latLongController.text = c.latLong;
+      _streetController.text = c.street;
+      _areaController.text = c.area;
+      _cityController.text = c.city;
+      _stateController.text = c.state;
+      _pincodeController.text = c.pincode;
+      if (c.country.isNotEmpty) _countryController.text = c.country;
+      _keptImages = List<String>.from(c.visitImages);
+      // the web opens the address section when editing
+      _showAddressDetails = true;
+    }
+    _loadLists();
   }
 
-  /// Team members and territories from the same lists the web portal uses; the signed-in person is preselected
-  Future<void> _fetchAdminUsers() async {
+  /// Team members, categories and settings from the same tables the web portal uses
+  Future<void> _loadLists() async {
     final staff = await CrmListsService.staff();
-    final terr = await CrmListsService.territories();
+    final cats = await CrmListsService.customerCategories();
+    final optional = await CrmListsService.phoneOptional();
+    final next = widget.existing == null ? await _loadNextId() : '';
     if (!mounted) return;
     setState(() {
-      if (staff.isNotEmpty) {
-        _staffList = staff;
-        if (!_staffList.contains(_selectedStaff)) _selectedStaff = CrmListsService.defaultStaff(staff);
-      }
-      _territoryList = ['Please Select', ...terr.names];
-      if (!_territoryList.contains(_selectedTerritory)) {
-        _selectedTerritory = terr.defaultName.isNotEmpty ? terr.defaultName : 'Please Select';
-      }
+      _categoryList = [...cats.names];
+      // an existing customer's category stays selectable even if it was removed in Settings
+      if (_selectedCategory.isNotEmpty && !_categoryList.contains(_selectedCategory)) _categoryList.insert(0, _selectedCategory);
+      if (_selectedCategory.isEmpty) _selectedCategory = cats.defaultName;
+      _staffList = staff;
+      if (_selectedStaff.isNotEmpty && !_staffList.contains(_selectedStaff)) _staffList = [_selectedStaff, ..._staffList];
+      if (widget.existing == null && _selectedStaff.isEmpty) _selectedStaff = CrmListsService.defaultStaff(staff);
+      _phoneOptional = optional;
+      _nextId = next;
     });
   }
 
-  List<String> _territoryList = ['Please Select'];
+  Future<String> _loadNextId() async {
+    try {
+      var max = 0;
+      for (var from = 0;; from += 1000) {
+        final rows = await Supabase.instance.client
+            .from('customers')
+            .select('customer_number')
+            .range(from, from + 999) as List<dynamic>;
+        for (final r in rows) {
+          final n = int.tryParse((r['customer_number'] ?? '').toString().replaceAll(RegExp(r'\D'), '')) ?? 0;
+          if (n > max) max = n;
+        }
+        if (rows.length < 1000) break;
+      }
+      return '${max + 1}';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// true when another customer of this company already has [id] (web: "ID ... is already used by another customer")
+  Future<bool> _idTaken(String id) async {
+    try {
+      var q = Supabase.instance.client.from('customers').select('id').eq('customer_number', id);
+      if (widget.existing != null) q = q.neq('id', widget.existing!.id);
+      final rows = await q.limit(1) as List<dynamic>;
+      return rows.isNotEmpty;
+    } catch (_) {
+      return false;
+    }
+  }
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _companyController.dispose();
-    _phoneController.dispose();
-    _emailController.dispose();
-    _websiteController.dispose();
-    _gstController.dispose();
-    _addressController.dispose();
-    _cityController.dispose();
-    _stateController.dispose();
-    _pincodeController.dispose();
-    _countryController.dispose();
+    for (final c in [
+      _idController,
+      _nameController,
+      _companyController,
+      _phoneController,
+      _emailController,
+      _websiteController,
+      _gstController,
+      _latLongController,
+      _streetController,
+      _areaController,
+      _cityController,
+      _stateController,
+      _pincodeController,
+      _countryController,
+    ]) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  /// same as the web: digits only, a leading 91 (12 digits) or 0 (11 digits) is removed
+  static String _formatPhone(String raw) {
+    var d = raw.replaceAll(RegExp(r'\D'), '');
+    if (d.length == 12 && d.startsWith('91')) d = d.substring(2);
+    if (d.length == 11 && d.startsWith('0')) d = d.substring(1);
+    return d;
+  }
+
+  void _showError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating),
+    );
   }
 
   Future<void> _showImageSourceDialog() async {
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
-      ),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
       builder: (ctx) {
         return SafeArea(
           child: Padding(
@@ -104,10 +198,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text(
-                  'Select Image Source',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
+                const Text('Select Image Source', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 16),
                 ListTile(
                   leading: const Icon(Icons.camera_alt_outlined, color: _kPrimaryBlue),
@@ -128,67 +219,101 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
     if (source != null && mounted) {
       try {
-        final picked = await _picker.pickImage(source: source);
+        final picked = await _picker.pickImage(source: source, maxWidth: 1600, imageQuality: 75);
         if (picked != null) {
           final bytes = await picked.readAsBytes();
           if (mounted) {
-            setState(() {
-              _selectedVisitImages.add(CustomerImageData(
-                path: picked.path,
-                bytes: bytes,
-              ));
-            });
+            setState(() => _selectedVisitImages.add(CustomerImageData(path: picked.path, bytes: bytes)));
           }
         }
       } catch (e) {
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text('Failed to pick image: $e')),
-          );
-        }
+        if (mounted) _showError('Failed to pick image: $e');
       }
     }
   }
 
-  void _saveCustomer() {
-    if (!(_formKey.currentState?.validate() ?? false)) {
-      return;
+  Future<void> _saveCustomer() async {
+    if (!(_formKey.currentState?.validate() ?? false)) return;
+
+    final existing = widget.existing;
+    final id = _idController.text.trim();
+    final raw = _phoneController.text.trim();
+    final phone = _applyFormatting ? _formatPhone(raw) : raw;
+    if (_selectedStaff.isEmpty) return _showError('Staff is required.');
+    if (phone.isEmpty && !_phoneOptional) return _showError('Phone is required.');
+    if (_selectedCategory.isEmpty) return _showError('Category is required.');
+
+    setState(() => _isSaving = true);
+    if (id.isNotEmpty && await _idTaken(id)) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      return _showError('ID $id is already used by another customer.');
     }
 
-    final rawPhone = _phoneController.text.trim();
-    final formattedPhone = rawPhone.startsWith('+91') ? rawPhone : '+91$rawPhone';
+    // same rule as the web portal: one mobile number = one lead / customer
+    // (an old record keeps its number; only a new or changed number is checked)
+    if (phone.isNotEmpty && (existing == null || _formatPhone(phone) != _formatPhone(existing.phone))) {
+      final owner = await CrmListsService.phoneOwner(phone, excludeCustomerId: existing?.id);
+      if (!mounted) return;
+      if (owner != null) {
+        setState(() => _isSaving = false);
+        return _showError('This mobile number is already used by $owner. One number can have only one lead / customer.');
+      }
+    }
 
+    // photos go to the shared file store first, so the customer saves their web links
+    final images = <String>[..._keptImages];
+    try {
+      for (final img in _selectedVisitImages) {
+        images.add(await CrmListsService.uploadLeadImage(img.bytes, img.path.split('/').last));
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _isSaving = false);
+      return _showError('Could not upload the photo. Please check the internet and try again.');
+    }
+    if (!mounted) return;
+
+    final street = _streetController.text.trim();
+    final area = _areaController.text.trim();
     final customer = Customer(
-      id: '',
-      customerNumber: '',
+      id: existing?.id ?? '',
+      customerNumber: id,
       staffName: _selectedStaff,
       name: _nameController.text.trim(),
       company: _companyController.text.trim(),
-      phone: formattedPhone,
+      phone: phone,
       email: _emailController.text.trim(),
       website: _websiteController.text.trim(),
       category: _selectedCategory,
-      gst: _gstController.text.trim(),
-      territory: _selectedTerritory == 'Please Select' ? '' : _selectedTerritory,
-      address: _addressController.text.trim(),
+      gst: _gstController.text.trim().toUpperCase(),
+      territory: existing?.territory ?? '',
+      address: [street, area].where((e) => e.isNotEmpty).join(', '),
+      street: street,
+      area: area,
+      latLong: _latLongController.text.trim(),
       city: _cityController.text.trim(),
       state: _stateController.text.trim(),
       pincode: _pincodeController.text.trim(),
       country: _countryController.text.trim(),
-      visitImages: _selectedVisitImages.map((e) => e.path).toList(),
-      createdBy: '',
-      createdAt: DateTime.now(),
+      visitImages: images,
+      status: existing?.status ?? 'Active',
+      createdBy: existing?.createdBy ?? '',
+      createdAt: existing?.createdAt ?? DateTime.now(),
       updatedAt: DateTime.now(),
     );
 
-    context.read<CustomerBloc>().add(CreateCustomerEvent(customer));
+    context.read<CustomerBloc>().add(existing != null ? UpdateCustomerEvent(customer) : CreateCustomerEvent(customer));
   }
 
   @override
   Widget build(BuildContext context) {
+    final isEdit = widget.existing != null;
     return BlocListener<CustomerBloc, CustomerState>(
       listener: (context, state) {
+        if (!_isSaving) return;
         if (state is CustomerOperationSuccess) {
+          _isSaving = false;
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(state.message),
@@ -199,13 +324,8 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
           );
           context.pop();
         } else if (state is CustomerError) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(state.message),
-              backgroundColor: Colors.red,
-              behavior: SnackBarBehavior.floating,
-            ),
-          );
+          setState(() => _isSaving = false);
+          _showError(state.message);
         }
       },
       child: Scaffold(
@@ -217,13 +337,10 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             icon: const Icon(Icons.arrow_back, color: Colors.white),
             onPressed: () => context.pop(),
           ),
-          title: const Text(
-            'Add Customer',
-            style: TextStyle(
-              color: Colors.white,
-              fontWeight: FontWeight.w600,
-              fontSize: 18,
-            ),
+          title: Text(
+            isEdit ? 'Edit Customer #${widget.existing!.customerNumber}' : 'Add Customer',
+            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 18),
+            overflow: TextOverflow.ellipsis,
           ),
         ),
         body: Form(
@@ -233,7 +350,18 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // ─── Name * ──────────────────────────────────────────────
+                // ─── Basic Details ───────────────────────────────────────
+                _buildLabel('ID', required: true),
+                _buildUnderlineField(
+                  controller: _idController,
+                  hint: _nextId.isNotEmpty ? '$_nextId (next number)' : 'Next number',
+                  keyboardType: TextInputType.number,
+                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                  // an edited customer must keep an ID; a new one may leave it for the next number
+                  validator: (val) => isEdit && (val ?? '').trim().isEmpty ? 'ID is required' : null,
+                ),
+                const SizedBox(height: 16),
+
                 _buildLabel('Name', required: true),
                 _buildUnderlineField(
                   controller: _nameController,
@@ -242,33 +370,52 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // ─── Company ─────────────────────────────────────────────
                 _buildLabel('Company'),
-                _buildUnderlineField(
-                  controller: _companyController,
+                _buildUnderlineField(controller: _companyController, suffixIcon: Icons.business_outlined),
+                const SizedBox(height: 16),
+
+                _buildLabel('Staff', required: true),
+                const SizedBox(height: 6),
+                _buildBoxedDropdown(
+                  value: _selectedStaff.isEmpty ? 'Please Select' : _selectedStaff,
+                  items: ['Please Select', ..._staffList],
+                  onChanged: (val) => setState(() => _selectedStaff = (val == null || val == 'Please Select') ? '' : val),
+                  prefixIcon: Icons.badge_outlined,
                 ),
                 const SizedBox(height: 16),
 
-                // ─── Phone * ─────────────────────────────────────────────
-                _buildLabel('Phone', required: true),
+                Row(
+                  children: [
+                    Expanded(child: _buildLabel('Phone', required: !_phoneOptional)),
+                    InkWell(
+                      onTap: () => setState(() => _applyFormatting = !_applyFormatting),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 28,
+                            height: 28,
+                            child: Checkbox(
+                              value: _applyFormatting,
+                              activeColor: _kPrimaryBlue,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: (v) => setState(() => _applyFormatting = v ?? true),
+                            ),
+                          ),
+                          const Text('Apply Formatting', style: TextStyle(fontSize: 12, color: Color(0xFF757575))),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
                 _buildUnderlineField(
                   controller: _phoneController,
                   prefixText: '+91 ',
                   suffixIcon: Icons.phone,
                   keyboardType: TextInputType.phone,
-                  validator: (val) {
-                    if (val == null || val.trim().isEmpty) {
-                      return 'Phone is required';
-                    }
-                    if (val.trim().length < 5) {
-                      return 'Enter a valid phone number';
-                    }
-                    return null;
-                  },
                 ),
                 const SizedBox(height: 16),
 
-                // ─── Email ───────────────────────────────────────────────
                 _buildLabel('Email'),
                 _buildUnderlineField(
                   controller: _emailController,
@@ -277,7 +424,6 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // ─── Website ─────────────────────────────────────────────
                 _buildLabel('Website'),
                 _buildUnderlineField(
                   controller: _websiteController,
@@ -286,28 +432,13 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 const SizedBox(height: 16),
 
-                // ─── Category ────────────────────────────────────────────
-                _buildLabel('Category'),
+                _buildLabel('Category', required: true),
                 const SizedBox(height: 6),
                 _buildCategorySelector(),
                 const SizedBox(height: 16),
 
-                // ─── GST ─────────────────────────────────────────────────
                 _buildLabel('GST'),
-                _buildUnderlineField(
-                  controller: _gstController,
-                ),
-                const SizedBox(height: 16),
-
-                // ─── Territory ───────────────────────────────────────────
-                _buildLabel('Territory'),
-                const SizedBox(height: 4),
-                _buildBoxedDropdown(
-                  value: _selectedTerritory,
-                  items: _territoryList,
-                  onChanged: (val) => setState(() => _selectedTerritory = val!),
-                  prefixIcon: Icons.public,
-                ),
+                _buildUnderlineField(controller: _gstController, suffixIcon: Icons.description_outlined, capitalize: true),
                 const SizedBox(height: 20),
 
                 // ─── Address Details (Expandable) ────────────────────────
@@ -318,19 +449,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                     onTap: () => setState(() => _showAddressDetails = !_showAddressDetails),
                     child: Row(
                       children: [
-                        Icon(
-                          _showAddressDetails ? Icons.remove_circle : Icons.add_circle,
-                          color: _kPrimaryBlue,
-                          size: 24,
-                        ),
+                        Icon(_showAddressDetails ? Icons.remove_circle : Icons.add_circle, color: _kPrimaryBlue, size: 24),
                         const SizedBox(width: 8),
                         const Text(
                           'Address Details',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                            color: _kPrimaryBlue,
-                          ),
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700, color: _kPrimaryBlue),
                         ),
                       ],
                     ),
@@ -338,76 +461,54 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 ),
                 if (_showAddressDetails) ...[
                   const SizedBox(height: 12),
-                  _buildLabel('Address'),
-                  _buildUnderlineField(controller: _addressController, hint: 'Street address'),
+                  _buildLabel('Location'),
+                  _buildUnderlineField(
+                    controller: _latLongController,
+                    hint: '22.3039, 70.8022',
+                    suffixIcon: Icons.location_on_outlined,
+                    keyboardType: const TextInputType.numberWithOptions(decimal: true, signed: true),
+                  ),
+                  const SizedBox(height: 12),
+                  _buildLabel('Street'),
+                  _buildUnderlineField(controller: _streetController),
+                  const SizedBox(height: 12),
+                  _buildLabel('Area'),
+                  _buildUnderlineField(controller: _areaController),
                   const SizedBox(height: 12),
                   _buildLabel('City'),
-                  _buildUnderlineField(controller: _cityController, hint: 'City'),
+                  _buildUnderlineField(controller: _cityController),
                   const SizedBox(height: 12),
                   _buildLabel('State'),
-                  _buildUnderlineField(controller: _stateController, hint: 'State'),
+                  _buildUnderlineField(controller: _stateController),
                   const SizedBox(height: 12),
                   _buildLabel('Pincode'),
-                  _buildUnderlineField(
-                    controller: _pincodeController,
-                    hint: 'Pincode',
-                    keyboardType: TextInputType.number,
-                  ),
+                  _buildUnderlineField(controller: _pincodeController, keyboardType: TextInputType.number),
                   const SizedBox(height: 12),
                   _buildLabel('Country'),
-                  _buildUnderlineField(controller: _countryController, hint: 'Country'),
+                  _buildUnderlineField(controller: _countryController),
                 ],
-                const SizedBox(height: 20),
-
-                // ─── Reference ────────────────────────────────────────────
-                _buildLabel('Reference'),
-                const SizedBox(height: 8),
-                _buildReferenceField(),
                 const SizedBox(height: 24),
 
-                // ─── ADDITIONAL DETAIL ───────────────────────────────────
-                const Text(
-                  'ADDITIONAL DETAIL',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w700,
-                    color: Color(0xFF212121),
-                    letterSpacing: 0.5,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Visit Image',
-                  style: TextStyle(
-                    fontSize: 13,
-                    color: Color(0xFF9E9E9E),
-                  ),
-                ),
+                // ─── Photos (mobile) ─────────────────────────────────────
+                _buildLabel('Visit Image'),
                 const SizedBox(height: 10),
                 _buildImagePickerRow(),
                 const SizedBox(height: 36),
 
-                // ─── Save Button ─────────────────────────────────────────
                 SizedBox(
                   width: double.infinity,
                   height: 48,
                   child: ElevatedButton(
                     style: ElevatedButton.styleFrom(
                       backgroundColor: _kPrimaryBlue,
+                      disabledBackgroundColor: _kPrimaryBlue.withValues(alpha: 0.6),
                       elevation: 2,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
                     ),
-                    onPressed: _saveCustomer,
-                    child: const Text(
-                      'Save',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: Colors.white,
-                      ),
-                    ),
+                    onPressed: _isSaving ? null : _saveCustomer,
+                    child: _isSaving
+                        ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                        : const Text('Save', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Colors.white)),
                   ),
                 ),
                 const SizedBox(height: 32),
@@ -425,31 +526,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     return RichText(
       text: TextSpan(
         text: text,
-        style: const TextStyle(
-          fontSize: 13,
-          color: Color(0xFF757575),
-          fontWeight: FontWeight.w500,
-        ),
+        style: const TextStyle(fontSize: 13, color: Color(0xFF757575), fontWeight: FontWeight.w500),
         children: required
-            ? [
-                const TextSpan(
-                  text: ' *',
-                  style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold),
-                ),
-              ]
+            ? [const TextSpan(text: ' *', style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold))]
             : null,
       ),
-    );
-  }
-
-  Widget _buildReferenceField() {
-    return _buildBoxedDropdown(
-      value: _selectedStaff,
-      items: _staffList,
-      onChanged: (val) {
-        if (val != null) setState(() => _selectedStaff = val);
-      },
-      prefixIcon: Icons.badge_outlined,
     );
   }
 
@@ -459,11 +540,15 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     String? prefixText,
     IconData? suffixIcon,
     TextInputType? keyboardType,
+    List<TextInputFormatter>? inputFormatters,
     String? Function(String?)? validator,
+    bool capitalize = false,
   }) {
     return TextFormField(
       controller: controller,
       keyboardType: keyboardType,
+      inputFormatters: inputFormatters,
+      textCapitalization: capitalize ? TextCapitalization.characters : TextCapitalization.none,
       validator: validator,
       style: const TextStyle(fontSize: 15, color: Color(0xFF212121)),
       decoration: InputDecoration(
@@ -471,17 +556,11 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         hintStyle: const TextStyle(color: Color(0xFFBDBDBD), fontSize: 14),
         prefixText: prefixText,
         prefixStyle: const TextStyle(fontSize: 15, color: Color(0xFF212121), fontWeight: FontWeight.w500),
-        suffixIcon: suffixIcon != null
-            ? Icon(suffixIcon, color: const Color(0xFF757575), size: 22)
-            : null,
+        suffixIcon: suffixIcon != null ? Icon(suffixIcon, color: const Color(0xFF757575), size: 22) : null,
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
-        enabledBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: Color(0xFFD6D6D6)),
-        ),
-        focusedBorder: const UnderlineInputBorder(
-          borderSide: BorderSide(color: _kPrimaryBlue, width: 2),
-        ),
+        enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFD6D6D6))),
+        focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: _kPrimaryBlue, width: 2)),
       ),
     );
   }
@@ -512,21 +591,13 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
               child: Row(
                 children: [
                   if (prefixIcon != null) ...[
-                    Icon(
-                      prefixIcon,
-                      size: 18,
-                      color: _kPrimaryBlue,
-                    ),
+                    Icon(prefixIcon, size: 18, color: _kPrimaryBlue),
                     const SizedBox(width: 10),
                   ],
                   Expanded(
                     child: Text(
                       item,
-                      style: const TextStyle(
-                        fontSize: 15,
-                        color: Color(0xFF1E293B),
-                        fontWeight: FontWeight.w500,
-                      ),
+                      style: const TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500),
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
@@ -541,65 +612,67 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   }
 
   Widget _buildCategorySelector() {
-    return Row(
-      children: [
-        _buildCategoryChip('Retailer'),
-        const SizedBox(width: 10),
-        _buildCategoryChip('Distributor'),
-        const SizedBox(width: 10),
-        _buildCategoryChip('Other'),
-      ],
+    if (_categoryList.isEmpty) {
+      return const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: LinearProgressIndicator(minHeight: 2));
+    }
+    return Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: _categoryList.map(_buildCategoryChip).toList(),
     );
   }
 
   Widget _buildCategoryChip(String label) {
     final isSelected = _selectedCategory == label;
-
-    Color bg;
-    Color textColor;
-
-    if (isSelected) {
-      bg = _kPrimaryBlue;
-      textColor = Colors.white;
-    } else {
-      if (label == 'Distributor') {
-        bg = const Color(0xFFE0F7FA);
-        textColor = const Color(0xFF00838F);
-      } else if (label == 'Other') {
-        bg = const Color(0xFFE8F5E9);
-        textColor = const Color(0xFF2E7D32);
-      } else {
-        bg = const Color(0xFFE1F5FE);
-        textColor = const Color(0xFF0288D1);
-      }
-    }
-
     return GestureDetector(
       onTap: () => setState(() => _selectedCategory = label),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
         decoration: BoxDecoration(
-          color: bg,
+          color: isSelected ? _kPrimaryBlue : const Color(0xFFE8EAF6),
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
           label,
-          style: TextStyle(
-            fontSize: 13,
-            fontWeight: FontWeight.w600,
-            color: textColor,
-          ),
+          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: isSelected ? Colors.white : _kPrimaryBlue),
         ),
       ),
     );
   }
 
   Widget _buildImagePickerRow() {
+    Widget thumb(Widget image, VoidCallback onRemove) => Container(
+          width: 80,
+          height: 80,
+          margin: const EdgeInsets.only(right: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFE0E0E0)),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ClipRRect(borderRadius: BorderRadius.circular(7), child: image),
+              Positioned(
+                top: 2,
+                right: 2,
+                child: GestureDetector(
+                  onTap: onRemove,
+                  child: Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                    child: const Icon(Icons.close, size: 14, color: Colors.white),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         children: [
-          // Square Box with +
           GestureDetector(
             onTap: _showImageSourceDialog,
             child: Container(
@@ -610,52 +683,20 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(color: const Color(0xFFE0E0E0), width: 1.5),
               ),
-              child: const Icon(
-                Icons.add,
-                size: 36,
-                color: _kPrimaryBlue,
-              ),
+              child: const Icon(Icons.add, size: 36, color: _kPrimaryBlue),
             ),
           ),
           const SizedBox(width: 10),
-          // Thumbnails
-          ..._selectedVisitImages.asMap().entries.map((entry) {
-            final index = entry.key;
-            final img = entry.value;
-            return Container(
-              width: 80,
-              height: 80,
-              margin: const EdgeInsets.only(right: 10),
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: const Color(0xFFE0E0E0)),
-              ),
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(7),
-                    child: Image.memory(img.bytes, fit: BoxFit.cover),
-                  ),
-                  Positioned(
-                    top: 2,
-                    right: 2,
-                    child: GestureDetector(
-                      onTap: () => setState(() => _selectedVisitImages.removeAt(index)),
-                      child: Container(
-                        padding: const EdgeInsets.all(2),
-                        decoration: const BoxDecoration(
-                          color: Colors.black54,
-                          shape: BoxShape.circle,
-                        ),
-                        child: const Icon(Icons.close, size: 14, color: Colors.white),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
+          for (final url in List<String>.from(_keptImages))
+            thumb(
+              url.startsWith('http')
+                  ? Image.network(url, fit: BoxFit.cover, cacheWidth: 300,
+                      errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.grey))
+                  : const Icon(Icons.broken_image_outlined, color: Colors.grey),
+              () => setState(() => _keptImages.remove(url)),
+            ),
+          for (final img in List<CustomerImageData>.from(_selectedVisitImages))
+            thumb(Image.memory(img.bytes, fit: BoxFit.cover), () => setState(() => _selectedVisitImages.remove(img))),
         ],
       ),
     );

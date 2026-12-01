@@ -1,4 +1,5 @@
 import 'package:intl/intl.dart';
+import '../../../../core/services/lead_stages_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/role_permission_service.dart';
 import '../entities/lead.dart';
@@ -154,12 +155,12 @@ class LeadAuditHelper {
     }
 
     // 2. Stage change as its own card/bubble (exact screenshot behavior)
-    if (existing.stage != updated.stage) {
+    if (existing.stageCode != updated.stageCode) {
       final stageNote = LeadNote(
         id: '',
         leadId: updated.id,
         content: formatNoteContent(
-          text: 'Stage changed: ${existing.stage.displayName} > ${updated.stage.displayName}',
+          text: 'Stage changed: ${LeadStagesService.instance.of(existing.stageCode).name} > ${LeadStagesService.instance.of(updated.stageCode).name}',
           authorName: author,
         ),
         createdAt: DateTime.now(),

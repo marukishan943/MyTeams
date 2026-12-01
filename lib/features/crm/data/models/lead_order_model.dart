@@ -19,6 +19,16 @@ class LeadOrderModel extends LeadOrder {
     super.payments,
     required super.createdAt,
     super.type,
+    super.customerId,
+    super.referenceName,
+    super.idPrefix,
+    super.totalTax,
+    super.customFields,
+    super.notes,
+    super.roundOffAmount,
+    super.dispatch,
+    super.warehouseId,
+    super.createdByName,
   });
 
   factory LeadOrderModel.fromEntity(LeadOrder order) {
@@ -40,6 +50,16 @@ class LeadOrderModel extends LeadOrder {
       payments: order.payments,
       createdAt: order.createdAt,
       type: order.type,
+      customerId: order.customerId,
+      referenceName: order.referenceName,
+      idPrefix: order.idPrefix,
+      totalTax: order.totalTax,
+      customFields: order.customFields,
+      notes: order.notes,
+      roundOffAmount: order.roundOffAmount,
+      dispatch: order.dispatch,
+      warehouseId: order.warehouseId,
+      createdByName: order.createdByName,
     );
   }
 
@@ -79,7 +99,8 @@ class LeadOrderModel extends LeadOrder {
           : null,
       status: status,
       taxableAmount: (json['taxable_amount'] as num?)?.toDouble() ?? 0.0,
-      discountType: json['discount_type']?.toString() ?? 'fixed',
+      // older app documents saved 'percent'; the web portal uses 'percentage'
+      discountType: const ['percent', 'percentage'].contains(json['discount_type']?.toString()) ? 'percentage' : 'fixed',
       discountValue: (json['discount_value'] as num?)?.toDouble() ?? 0.0,
       totalDiscount: (json['total_discount'] as num?)?.toDouble() ?? 0.0,
       roundOff: json['round_off'] as bool? ?? false,
@@ -90,24 +111,45 @@ class LeadOrderModel extends LeadOrder {
           ? DateTime.tryParse(json['created_at'].toString())?.toLocal() ?? DateTime.now()
           : DateTime.now(),
       type: json['type']?.toString() ?? 'order',
+      customerId: json['customer_id']?.toString() ?? '',
+      referenceName: json['reference_name']?.toString() ?? '',
+      idPrefix: json['id_prefix']?.toString() ?? '',
+      totalTax: (json['total_tax'] as num?)?.toDouble() ?? 0.0,
+      customFields: json['custom_fields'] is Map ? Map<String, dynamic>.from(json['custom_fields'] as Map) : const {},
+      notes: json['notes']?.toString() ?? '',
+      roundOffAmount: (json['round_off_amount'] as num?)?.toDouble() ?? 0.0,
+      dispatch: json['dispatch'] is Map ? Map<String, dynamic>.from(json['dispatch'] as Map) : null,
+      warehouseId: json['warehouse_id']?.toString() ?? '',
+      createdByName: json['created_by_name']?.toString() ?? '',
     );
   }
 
   Map<String, dynamic> toJson({bool includeId = true}) {
     final map = <String, dynamic>{
-      'lead_id': leadId,
+      'lead_id': leadId.isEmpty ? null : leadId,
       'order_number': orderNumber,
       'staff_name': staffName,
       'date': date.toIso8601String().split('T')[0],
       'due_date': dueDate?.toIso8601String().split('T')[0],
       'status': status.name,
       'taxable_amount': taxableAmount,
-      'discount_type': discountType,
+      'discount_type': (discountType == 'percentage' || discountType == 'percent') ? 'percentage' : 'fixed',
       'discount_value': discountValue,
       'total_discount': totalDiscount,
       'round_off': roundOff,
+      'round_off_amount': roundOffAmount,
       'total_amount': totalAmount,
       'items': items.map((e) => e.toJson()).toList(),
+      // same GST total the web portal stores
+      'total_tax': ((items.fold<double>(0, (t, e) => t + e.taxAmount)) * 100).roundToDouble() / 100,
+      if (customerId.isNotEmpty) 'customer_id': customerId,
+      if (referenceName.isNotEmpty) 'reference_name': referenceName,
+      if (idPrefix.isNotEmpty) 'id_prefix': idPrefix,
+      'custom_fields': customFields,
+      'notes': notes,
+      if (dispatch != null) 'dispatch': dispatch,
+      if (warehouseId.isNotEmpty) 'warehouse_id': warehouseId,
+      if (createdByName.isNotEmpty) 'created_by_name': createdByName,
       'created_at': createdAt.toUtc().toIso8601String(),
       'type': type,
     };

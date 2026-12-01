@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../../../core/services/crm_lists_service.dart';
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -12,6 +13,9 @@ import 'products_cart_screen.dart';
 import 'add_lead_screen.dart';
 import '../../../../core/di/injection_container.dart';
 import '../bloc/lead_bloc.dart';
+import '../../data/datasources/lead_remote_data_source.dart';
+import '../../data/models/lead_order_model.dart';
+import '../widgets/sales_doc_extras.dart';
 
 const Color _kPrimaryBlue = Color(0xFF2638B8);
 
@@ -48,7 +52,7 @@ class AddProformaInvoiceScreen extends StatefulWidget {
       _AddProformaInvoiceScreenState();
 }
 
-class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
+class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> with SalesDocFormMixin {
   final _formKey = GlobalKey<FormState>();
 
   // Party selection: 'Customer' or 'Lead'
@@ -65,34 +69,19 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
   DateTime? _selectedDueDate;
 
   // Staff
-  final List<String> _staffList = [
-    'ISHA VORA',
-    'Mehul Ajagya',
-    'Bhavin Prajapati',
-    'Kishan Maru',
-    'Prashantkumar',
-  ];
+  /// active team members (same list as the web portal)
+  List<String> _staffList = [];
   late String _selectedStaff;
 
   // Items
   final List<OrderItem> _items = [];
 
   // Financial calculations
-  String _discountType = 'fixed'; // 'fixed' or 'percent'
+  String _discountType = 'fixed'; // 'fixed' (₹) or 'percentage', as on the web
   final TextEditingController _discountController =
       TextEditingController(text: '0');
-  bool _roundOff = false;
-
-  // Reference & Notes
-  final List<String> _referenceList = [
-    'JITESHBHAI VASANIYA',
-    'PRAFULBHAI',
-    'VIPULBHAI',
-    'DIRECT',
-    'OTHER',
-  ];
-  late String _selectedReference;
-  final TextEditingController _noteController = TextEditingController();
+  // web: Round Off is on for every new document
+  bool _roundOff = true;
 
   bool _isSaving = false;
 
@@ -100,15 +89,25 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
   void initState() {
     super.initState();
     _selectedDate = DateTime.now();
-    _selectedStaff = _staffList.first;
-    _selectedReference = _referenceList.first;
+    _selectedStaff = '';
+    _loadStaff();
+    initSalesExtras(widget.isProforma ? 'proforma_invoice' : 'invoice');
     _loadParties();
+  }
+
+  Future<void> _loadStaff() async {
+    final staff = await CrmListsService.staff();
+    if (!mounted || staff.isEmpty) return;
+    setState(() {
+      _staffList = staff;
+      if (!_staffList.contains(_selectedStaff)) _selectedStaff = CrmListsService.defaultStaff(staff);
+    });
   }
 
   @override
   void dispose() {
     _discountController.dispose();
-    _noteController.dispose();
+    disposeSalesExtras();
     super.dispose();
   }
 
@@ -117,11 +116,20 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
       final client = Supabase.instance.client;
 
       // Load customers
-      final custData = await client
-          .from('customers')
-          .select()
-          .order('created_at', ascending: false);
-      _allCustomers = (custData as List).map((e) {
+      // one request returns at most 1000 rows, so read them page by page (else older ones cannot be picked)
+      Future<List<dynamic>> all(String table, String cols) async {
+        final out = <dynamic>[];
+        const page = 1000;
+        for (var from = 0;; from += page) {
+          final rows = await client.from(table).select(cols).order('created_at', ascending: false).range(from, from + page - 1) as List<dynamic>;
+          out.addAll(rows);
+          if (rows.length < page) break;
+        }
+        return out;
+      }
+
+      final custData = await all('customers', 'id, customer_number, staff_name, name, company, phone, email, territory, city');
+      _allCustomers = custData.map((e) {
         return ProformaCustomer(
           id: e['id']?.toString() ?? '',
           customerNumber: e['customer_number']?.toString() ?? '',
@@ -136,11 +144,8 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
       }).toList();
 
       // Load leads
-      final leadsData = await client
-          .from('leads')
-          .select()
-          .order('created_at', ascending: false);
-      _allLeads = (leadsData as List).map((e) {
+      final leadsData = await all('leads', 'id, lead_number, staff_name, name, company, phone, email, city, territory');
+      _allLeads = leadsData.map((e) {
         return Lead(
           id: e['id']?.toString() ?? '',
           leadNumber: e['lead_number']?.toString() ?? '',
@@ -163,47 +168,13 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
 
   // ── Calculation helpers ─────────────────────────────────────────────────────
 
-  double get _taxableAmount {
-    double sum = 0.0;
-    for (final item in _items) {
-      sum += item.taxableAmount;
-    }
-    return sum;
-  }
-
-  double get _totalDiscount {
-    final discVal = double.tryParse(_discountController.text.trim()) ?? 0.0;
-    if (_discountType == 'percent') {
-      return (_taxableAmount * discVal) / 100.0;
-    }
-    return discVal;
-  }
-
-  double get _totalTax {
-    double sum = 0.0;
-    for (final item in _items) {
-      sum += item.taxAmount;
-    }
-    return sum;
-  }
-
-  double get _rawTotal {
-    double sub = _taxableAmount - _totalDiscount;
-    if (sub < 0) sub = 0;
-    return sub + _totalTax;
-  }
-
-  double get _calculatedTotal {
-    if (_roundOff) {
-      return _rawTotal.roundToDouble();
-    }
-    return _rawTotal;
-  }
-
-  double get _roundOffDifference {
-    if (!_roundOff) return 0.0;
-    return (_calculatedTotal - _rawTotal);
-  }
+  SalesTotals get _totals => SalesTotals.of(
+      _items, _discountType, double.tryParse(_discountController.text.trim()) ?? 0.0, _roundOff);
+  double get _taxableAmount => _totals.taxable;
+  double get _totalTax => _totals.tax;
+  double get _totalDiscount => _totals.totalDiscount;
+  double get _calculatedTotal => _totals.total;
+  double get _roundOffDifference => _totals.roundOffAmount;
 
   // ── Date Pickers ────────────────────────────────────────────────────────────
 
@@ -704,36 +675,50 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
       return;
     }
 
+    if (_selectedStaff.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Please select the Staff.'), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+      return;
+    }
+    final extrasError = validateSalesExtras();
+    if (extrasError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(extrasError), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+      return;
+    }
+
     setState(() => _isSaving = true);
 
     try {
-      final client = Supabase.instance.client;
       final isCustomer = _partyType == 'Customer';
-
-      // Same as the web portal: an invoice for a customer is linked to the customer itself (customer_id);
-      // an empty number lets the database give the next PFI- / INV- number of this company.
-      final insertData = {
-        'lead_id': isCustomer ? null : _selectedLead!.id,
-        'customer_id': isCustomer ? _selectedCustomer!.id : null,
-        'order_number': '',
-        'staff_name': _selectedStaff,
-        'date': _selectedDate.toIso8601String().split('T')[0],
-        'due_date': _selectedDueDate?.toIso8601String().split('T')[0],
-        'status': 'open',
-        'taxable_amount': _taxableAmount,
-        'discount_type': _discountType,
-        'discount_value':
-            double.tryParse(_discountController.text.trim()) ?? 0.0,
-        'total_discount': _totalDiscount,
-        'round_off': _roundOff,
-        'total_amount': _calculatedTotal,
-        'items': _items.map((i) => i.toJson()).toList(),
-        'type': widget.isProforma ? 'proforma_invoice' : 'invoice',
-        'created_by_name': RolePermissionService.instance.userName,
-      };
-
-      final saved = await client.from('lead_orders').insert(insertData).select('id_prefix, order_number').single();
-      final orderNumber = '${saved['id_prefix'] ?? ''}${saved['order_number'] ?? ''}';
+      final totals = _totals;
+      // Same as the web portal: a document for a customer is linked to the customer itself (customer_id);
+      // an empty ID lets the database give the next PFI- / INV- number of this company.
+      final doc = applySalesExtras(
+        LeadOrder(
+          id: '',
+          leadId: isCustomer ? '' : _selectedLead!.id,
+          customerId: isCustomer ? _selectedCustomer!.id : '',
+          orderNumber: '',
+          staffName: _selectedStaff,
+          date: _selectedDate,
+          dueDate: _selectedDueDate,
+          taxableAmount: totals.taxable,
+          totalTax: totals.tax,
+          discountType: _discountType,
+          discountValue: double.tryParse(_discountController.text.trim()) ?? 0.0,
+          totalDiscount: totals.totalDiscount,
+          roundOff: _roundOff,
+          roundOffAmount: totals.roundOffAmount,
+          totalAmount: totals.total,
+          items: List.of(_items),
+          createdAt: DateTime.now(),
+          type: widget.isProforma ? 'proforma_invoice' : 'invoice',
+        ),
+        byName: RolePermissionService.instance.userName,
+      );
+      final saved = await sl<LeadRemoteDataSource>().addLeadOrder(LeadOrderModel.fromEntity(doc));
+      final orderNumber = saved.docNumber;
 
       if (mounted) {
         // Refresh Sales BLoC so the new Proforma Invoice is instantly displayed
@@ -769,8 +754,8 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
   @override
   Widget build(BuildContext context) {
     final currencyFormat =
-        NumberFormat.currency(symbol: '₹', decimalDigits: 2);
-    final zeroCurrency = NumberFormat.currency(symbol: '₹', decimalDigits: 0);
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
+    final zeroCurrency = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
 
     return Scaffold(
       backgroundColor: Colors.white,
@@ -801,6 +786,10 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    // ── Warehouse / Dispatch / ID (same order as the web form) ──
+                    buildSalesExtrasTop(),
+                    const SizedBox(height: 20),
+
                     // ── Radio Options: Customer / Lead ─────────────────────────
                     Row(
                       children: [
@@ -1041,8 +1030,8 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
                     ),
                     const SizedBox(height: 24),
 
-                    // ── Reference Dropdown ──────────────────────────────────────
-                    _buildLabel('Reference'),
+                    // ── Staff (web: "Staff *") ───────────────────────────────────
+                    _buildRequiredLabel('Staff'),
                     const SizedBox(height: 6),
                     Container(
                       padding: const EdgeInsets.symmetric(
@@ -1274,6 +1263,8 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
                     ],
                   ),
                   const SizedBox(height: 14),
+                  SalesTotalRow(label: 'Tax', value: zeroCurrency.format(_totalTax)),
+                  const SizedBox(height: 14),
 
                   // Discount Row
                   Row(
@@ -1310,7 +1301,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
                                       child: Text('₹', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
                                     ),
                                     DropdownMenuItem(
-                                      value: 'percent',
+                                      value: 'percentage',
                                       child: Text('%', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF1E293B))),
                                     ),
                                   ],
@@ -1433,117 +1424,9 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> {
               ),
             ),
 
-            // ── Section Divider ───────────────────────────────────────────────
+            // ── The company's sales fields, Notes, Terms and Conditions (same as the web form) ──
             Container(height: 12, color: const Color(0xFFF0F2FA)),
-
-            // ── Referance Section ─────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'REFERENCE',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                      color: Color(0xFF212121),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _buildRequiredLabel('Reference'),
-                  const SizedBox(height: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFF8FAFC),
-                      border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: DropdownButtonHideUnderline(
-                      child: DropdownButton<String>(
-                        value: _referenceList.contains(_selectedReference)
-                            ? _selectedReference
-                            : (_referenceList.isNotEmpty ? _referenceList.first : null),
-                        isExpanded: true,
-                        icon: const Icon(Icons.keyboard_arrow_down,
-                            color: Color(0xFF475569)),
-                        items: _referenceList.map((ref) {
-                          return DropdownMenuItem(
-                            value: ref,
-                            child: Row(
-                              children: [
-                                const Icon(
-                                  Icons.badge_outlined,
-                                  size: 18,
-                                  color: _kPrimaryBlue,
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: Text(
-                                    ref,
-                                    style: const TextStyle(
-                                      fontSize: 15,
-                                      color: Color(0xFF1E293B),
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }).toList(),
-                        onChanged: (val) {
-                          if (val != null) {
-                            setState(() => _selectedReference = val);
-                          }
-                        },
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // ── Section Divider ───────────────────────────────────────────────
-            Container(height: 12, color: const Color(0xFFF0F2FA)),
-
-            // ── Note Section ──────────────────────────────────────────────────
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'NOTE',
-                    style: TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      letterSpacing: 0.5,
-                      color: Color(0xFF212121),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _buildLabel('NOTE'),
-                  const SizedBox(height: 4),
-                  TextField(
-                    controller: _noteController,
-                    decoration: const InputDecoration(
-                      hintText: '',
-                      enabledBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: Color(0xFFBDBDBD)),
-                      ),
-                      focusedBorder: UnderlineInputBorder(
-                        borderSide: BorderSide(color: _kPrimaryBlue, width: 2),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
+            buildSalesExtrasBottom(),
 
             const SizedBox(height: 24),
 

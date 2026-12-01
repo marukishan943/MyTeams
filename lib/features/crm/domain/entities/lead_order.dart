@@ -75,10 +75,15 @@ class OrderItem extends Equatable {
   final String product;
   final double rate;
   final double quantity;
+  /// % when [isPercentageDiscount], else \u20b9 off per unit (web portal rule: discount_type 1 = %, 0 = \u20b9 per unit)
   final double discount;
   final bool isPercentageDiscount;
   final double taxPercent;
   final String description;
+  /// the Inventory product (lets stock and reports match the product exactly)
+  final String productId;
+  final String hsn;
+  final String unit;
 
   const OrderItem({
     required this.id,
@@ -89,25 +94,26 @@ class OrderItem extends Equatable {
     this.isPercentageDiscount = false,
     this.taxPercent = 0.0,
     this.description = '',
+    this.productId = '',
+    this.hsn = '',
+    this.unit = '',
   });
+
+  static double _r2(double v) => (v * 100).roundToDouble() / 100;
 
   double get subtotal => rate * quantity;
 
-  double get discountAmount {
-    if (isPercentageDiscount) {
-      return (subtotal * discount) / 100.0;
-    }
-    return discount;
-  }
+  /// same as the web portal's calcLine
+  double get discountAmount => _r2(isPercentageDiscount ? (subtotal * discount) / 100.0 : quantity * discount);
 
   double get taxableAmount {
-    final amt = subtotal - discountAmount;
+    final amt = _r2(subtotal - discountAmount);
     return amt > 0 ? amt : 0.0;
   }
 
-  double get taxAmount => (taxableAmount * taxPercent) / 100.0;
+  double get taxAmount => _r2((taxableAmount * taxPercent) / 100.0);
 
-  double get total => taxableAmount + taxAmount;
+  double get total => _r2(taxableAmount + taxAmount);
 
   Map<String, dynamic> toJson() {
     return {
@@ -116,22 +122,33 @@ class OrderItem extends Equatable {
       'rate': rate,
       'quantity': quantity,
       'discount': discount,
-      'is_percentage_discount': isPercentageDiscount,
+      'discount_type': isPercentageDiscount ? 1 : 0,
       'tax_percent': taxPercent,
       'description': description,
+      if (productId.isNotEmpty) 'product_id': productId,
+      if (hsn.isNotEmpty) 'hsn': hsn,
+      if (unit.isNotEmpty) 'unit': unit,
     };
   }
 
   factory OrderItem.fromJson(Map<String, dynamic> json) {
+    // web portal: discount_type 0 = \u20b9 per unit, anything else = %; older app items used is_percentage_discount
+    final dt = json['discount_type'];
+    final isPct = dt != null
+        ? (num.tryParse(dt.toString()) ?? 1) != 0
+        : (json['is_percentage_discount'] is bool ? json['is_percentage_discount'] as bool : true);
     return OrderItem(
       id: json['id']?.toString() ?? '',
       product: json['product']?.toString() ?? '',
-      rate: (json['rate'] as num?)?.toDouble() ?? 0.0,
-      quantity: (json['quantity'] as num?)?.toDouble() ?? 1.0,
-      discount: (json['discount'] as num?)?.toDouble() ?? 0.0,
-      isPercentageDiscount: json['is_percentage_discount'] as bool? ?? false,
-      taxPercent: (json['tax_percent'] as num?)?.toDouble() ?? 0.0,
+      rate: (json['rate'] as num?)?.toDouble() ?? double.tryParse(json['rate']?.toString() ?? '') ?? 0.0,
+      quantity: (json['quantity'] as num?)?.toDouble() ?? double.tryParse(json['quantity']?.toString() ?? '') ?? 1.0,
+      discount: (json['discount'] as num?)?.toDouble() ?? double.tryParse(json['discount']?.toString() ?? '') ?? 0.0,
+      isPercentageDiscount: isPct,
+      taxPercent: (json['tax_percent'] as num?)?.toDouble() ?? double.tryParse(json['tax_percent']?.toString() ?? '') ?? 0.0,
       description: json['description']?.toString() ?? '',
+      productId: json['product_id']?.toString() ?? '',
+      hsn: json['hsn']?.toString() ?? '',
+      unit: json['unit']?.toString() ?? '',
     );
   }
 
@@ -145,6 +162,9 @@ class OrderItem extends Equatable {
         isPercentageDiscount,
         taxPercent,
         description,
+        productId,
+        hsn,
+        unit,
       ];
 }
 
@@ -157,7 +177,8 @@ class LeadOrder extends Equatable {
   final DateTime? dueDate;
   final OrderStatus status;
   final double taxableAmount;
-  final String discountType; // 'fixed' or 'percent'
+  /// 'fixed' (₹) or 'percentage' (%), same values as the web portal
+  final String discountType;
   final double discountValue;
   final double totalDiscount;
   final bool roundOff;
@@ -167,6 +188,25 @@ class LeadOrder extends Equatable {
   final DateTime createdAt;
   /// 'order' | 'invoice' | 'proforma_invoice'
   final String type;
+  /// set when the document was made for a customer (web style); leadId is then empty
+  final String customerId;
+  /// party name saved on the document itself (shown when no lead / customer can be read)
+  final String referenceName;
+  /// 'INV-', 'PFI-', 'ORD-' as given by the database
+  final String idPrefix;
+  /// GST total of all lines
+  final double totalTax;
+  /// the company's sales fields (web: Settings > Custom Fields > Sales) plus doc_notes / doc_terms
+  final Map<String, dynamic> customFields;
+  /// web: `notes` column = the NOTE sales field
+  final String notes;
+  /// difference added by Round Off (web: round_off_amount)
+  final double roundOffAmount;
+  /// invoice dispatch info (web: Send to Dispatch / Self Dispatch Done); null = not tracked
+  final Map<String, dynamic>? dispatch;
+  /// warehouse an invoice is dispatched from (only companies with several warehouses)
+  final String warehouseId;
+  final String createdByName;
 
   const LeadOrder({
     required this.id,
@@ -186,7 +226,29 @@ class LeadOrder extends Equatable {
     this.payments = const [],
     required this.createdAt,
     this.type = 'order',
+    this.customerId = '',
+    this.referenceName = '',
+    this.idPrefix = '',
+    this.totalTax = 0.0,
+    this.customFields = const {},
+    this.notes = '',
+    this.roundOffAmount = 0.0,
+    this.dispatch,
+    this.warehouseId = '',
+    this.createdByName = '',
   });
+
+  /// Notes printed on the document (web: custom_fields.doc_notes)
+  String get docNotes => (customFields['doc_notes'] ?? '').toString();
+
+  /// Terms and Conditions printed on the document (web: custom_fields.doc_terms)
+  String get docTerms => (customFields['doc_terms'] ?? '').toString();
+
+  /// e.g. "INV-150", same as the web portal
+  String get docNumber {
+    final pre = idPrefix.isNotEmpty ? idPrefix : '$typeLabel-';
+    return orderNumber.isEmpty ? pre.replaceAll('-', '') : '$pre$orderNumber';
+  }
 
   String get typeLabel {
     switch (type) {
@@ -228,6 +290,17 @@ class LeadOrder extends Equatable {
     List<OrderPayment>? payments,
     DateTime? createdAt,
     String? type,
+    String? customerId,
+    String? referenceName,
+    String? idPrefix,
+    double? totalTax,
+    Map<String, dynamic>? customFields,
+    String? notes,
+    double? roundOffAmount,
+    Map<String, dynamic>? dispatch,
+    bool clearDispatch = false,
+    String? warehouseId,
+    String? createdByName,
   }) {
     return LeadOrder(
       id: id ?? this.id,
@@ -247,6 +320,16 @@ class LeadOrder extends Equatable {
       payments: payments ?? this.payments,
       createdAt: createdAt ?? this.createdAt,
       type: type ?? this.type,
+      customerId: customerId ?? this.customerId,
+      referenceName: referenceName ?? this.referenceName,
+      idPrefix: idPrefix ?? this.idPrefix,
+      totalTax: totalTax ?? this.totalTax,
+      customFields: customFields ?? this.customFields,
+      notes: notes ?? this.notes,
+      roundOffAmount: roundOffAmount ?? this.roundOffAmount,
+      dispatch: clearDispatch ? null : (dispatch ?? this.dispatch),
+      warehouseId: warehouseId ?? this.warehouseId,
+      createdByName: createdByName ?? this.createdByName,
     );
   }
 
@@ -269,6 +352,16 @@ class LeadOrder extends Equatable {
         payments,
         createdAt,
         type,
+        customerId,
+        referenceName,
+        idPrefix,
+        totalTax,
+        customFields,
+        notes,
+        roundOffAmount,
+        dispatch,
+        warehouseId,
+        createdByName,
       ];
 }
 

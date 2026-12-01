@@ -1,5 +1,6 @@
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
+import '../../../../core/services/inventory_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -23,6 +24,9 @@ class SalesScreen extends StatefulWidget {
 
 class _SalesScreenState extends State<SalesScreen>
     with SingleTickerProviderStateMixin {
+  /// loaded once when the Inventory tab is first shown
+  Future<List<InventoryProduct>>? _inventoryFuture;
+
   late TabController _tabController;
   String _selectedStaff = 'All';
   DateTime? _startDate;
@@ -44,6 +48,10 @@ class _SalesScreenState extends State<SalesScreen>
     super.dispose();
   }
 
+  /// lead or customer name of a document, else the name saved on it
+  static String _partyName(LeadOrder o, Map<String, String> names) =>
+      names[o.leadId] ?? names[o.customerId] ?? (o.referenceName.isNotEmpty ? o.referenceName : 'Unknown');
+
   Future<void> _navigateToDetail(BuildContext context, LeadOrder order) async {
     // Show a brief loading indicator
     if (!context.mounted) return;
@@ -52,24 +60,16 @@ class _SalesScreenState extends State<SalesScreen>
       final client = Supabase.instance.client;
       Map<String, dynamic>? leadMap;
 
-      try {
-        final res = await client
-            .from('leads')
-            .select()
-            .eq('id', order.leadId)
-            .maybeSingle();
-        if (res != null) leadMap = res;
-      } catch (_) {}
-
-      if (leadMap == null) {
+      if (order.leadId.isNotEmpty) {
         try {
-          final custRes = await client
-              .from('customers')
-              .select()
-              .eq('id', order.leadId)
-              .maybeSingle();
-          if (custRes != null) {
-            final c = custRes;
+          leadMap = await client.from('leads').select().eq('id', order.leadId).maybeSingle();
+        } catch (_) {}
+      }
+
+      if (leadMap == null && order.customerId.isNotEmpty) {
+        try {
+          final c = await client.from('customers').select().eq('id', order.customerId).maybeSingle();
+          if (c != null) {
             leadMap = {
               'id': c['id'],
               'name': c['name'] ?? 'Customer',
@@ -87,8 +87,8 @@ class _SalesScreenState extends State<SalesScreen>
       }
 
       leadMap ??= {
-        'id': order.leadId,
-        'name': 'Client',
+        'id': order.leadId.isNotEmpty ? order.leadId : order.customerId,
+        'name': order.referenceName.isNotEmpty ? order.referenceName : 'Customer',
         'company': '',
         'phone': '',
         'email': '',
@@ -309,7 +309,7 @@ class _SalesScreenState extends State<SalesScreen>
 
   Widget _buildStatsTab(SalesLoaded state, List<LeadOrder> proformas, List<LeadOrder> invoices, List<LeadOrder> orders) {
     final currencyFormat =
-        NumberFormat.currency(symbol: '₹', decimalDigits: 0);
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
     final now = DateTime.now();
     final startOfMonth = DateTime(now.year, now.month, 1);
 
@@ -319,14 +319,26 @@ class _SalesScreenState extends State<SalesScreen>
     
     bool hasDateFilter = _startDate != null || _endDate != null;
 
+    int pfiCount = 0;
+    int invCount = 0;
+    int ordCount = 0;
     for (final o in proformas) {
-      if (hasDateFilter || !o.date.isBefore(startOfMonth)) pfiTotal += o.totalAmount;
+      if (hasDateFilter || !o.date.isBefore(startOfMonth)) {
+        pfiTotal += o.totalAmount;
+        pfiCount++;
+      }
     }
     for (final o in invoices) {
-      if (hasDateFilter || !o.date.isBefore(startOfMonth)) invTotal += o.totalAmount;
+      if (hasDateFilter || !o.date.isBefore(startOfMonth)) {
+        invTotal += o.totalAmount;
+        invCount++;
+      }
     }
     for (final o in orders) {
-      if (hasDateFilter || !o.date.isBefore(startOfMonth)) ordTotal += o.totalAmount;
+      if (hasDateFilter || !o.date.isBefore(startOfMonth)) {
+        ordTotal += o.totalAmount;
+        ordCount++;
+      }
     }
 
     String headerText = 'THIS MONTH';
@@ -357,68 +369,60 @@ class _SalesScreenState extends State<SalesScreen>
             ),
           ),
           const SizedBox(height: 16),
-          Row(
-            children: [
-              Expanded(
-                child: _buildStatCard(
-                  'Proforma\nInvoices',
-                  currencyFormat.format(pfiTotal),
-                  onTap: () => _tabController.animateTo(1),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildStatCard(
-                  'Invoices',
-                  currencyFormat.format(invTotal),
-                  onTap: () => _tabController.animateTo(2),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildStatCard(
-                  'Orders',
-                  currencyFormat.format(ordTotal),
-                  onTap: () => _tabController.animateTo(3),
-                ),
-              ),
-            ],
-          ),
+          // one full-width row per document type: big amounts always fit on one line
+          _buildStatCard('Proforma Invoices', currencyFormat.format(pfiTotal), pfiCount, Icons.request_quote_outlined,
+              onTap: () => _tabController.animateTo(1)),
+          const SizedBox(height: 12),
+          _buildStatCard('Invoices', currencyFormat.format(invTotal), invCount, Icons.receipt_long_outlined,
+              onTap: () => _tabController.animateTo(2)),
+          const SizedBox(height: 12),
+          _buildStatCard('Orders', currencyFormat.format(ordTotal), ordCount, Icons.shopping_bag_outlined,
+              onTap: () => _tabController.animateTo(3)),
         ],
       ),
     );
   }
 
-  Widget _buildStatCard(String label, String amount, {VoidCallback? onTap}) {
+  Widget _buildStatCard(String label, String amount, int count, IconData icon, {VoidCallback? onTap}) {
     return Material(
       color: const Color(0xFFEEF0FB),
-      borderRadius: BorderRadius.circular(12),
+      borderRadius: BorderRadius.circular(14),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+        borderRadius: BorderRadius.circular(14),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          child: Row(
             children: [
-              Text(
-                label,
-                style: const TextStyle(
-                  fontSize: 13,
-                  color: Color(0xFF757575),
-                  height: 1.3,
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(12)),
+                child: Icon(icon, color: _kPrimaryBlue),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF212121))),
+                    const SizedBox(height: 2),
+                    Text('$count document${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF757575))),
+                  ],
                 ),
               ),
-              const SizedBox(height: 12),
-              Text(
-                amount,
-                style: const TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: _kPrimaryBlue,
+              const SizedBox(width: 8),
+              // amount + arrow always sit on the right edge; very large amounts shrink instead of wrapping
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 150),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerRight,
+                  child: Text(amount, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: _kPrimaryBlue)),
                 ),
               ),
-
+              const SizedBox(width: 4),
+              const Icon(Icons.chevron_right, color: Color(0xFF9E9E9E)),
             ],
           ),
         ),
@@ -431,7 +435,7 @@ class _SalesScreenState extends State<SalesScreen>
   Widget _buildListTab(
       List<LeadOrder> items, Map<String, String> leadNames) {
     final currencyFormat =
-        NumberFormat.currency(symbol: '₹', decimalDigits: 2);
+        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
 
     if (items.isEmpty) {
       return const Center(
@@ -510,7 +514,7 @@ class _SalesScreenState extends State<SalesScreen>
     Map<String, String> leadNames,
     NumberFormat currencyFormat,
   ) {
-    final leadName = leadNames[order.leadId] ?? 'Unknown Lead';
+    final leadName = _partyName(order, leadNames);
     final isInvoice = order.type == 'invoice';
     final isConverted = order.status == OrderStatus.converted;
 
@@ -589,9 +593,9 @@ class _SalesScreenState extends State<SalesScreen>
             ),
             alignment: Alignment.center,
             child: Text(
-              order.orderNumber,
+              order.docNumber,
               style: const TextStyle(
-                fontSize: 14,
+                fontSize: 12.5,
                 fontWeight: FontWeight.bold,
                 color: _kPrimaryBlue,
               ),
@@ -715,14 +719,14 @@ class _SalesScreenState extends State<SalesScreen>
   // ─── Payments Tab ─────────────────────────────────────────────────────────────
 
   Widget _buildPaymentsTab(SalesLoaded state, List<LeadOrder> proformas, List<LeadOrder> invoices, List<LeadOrder> orders) {
-    final currencyFormat = NumberFormat.currency(symbol: '₹', decimalDigits: 2);
+    final currencyFormat = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 2);
     final List<_PaymentItem> allPayments = [];
 
     // Combine all filtered orders that could have payments
     final allOrders = [...orders, ...invoices, ...proformas];
 
     for (final order in allOrders) {
-      final leadName = state.leadNames[order.leadId] ?? 'Unknown Lead';
+      final leadName = _partyName(order, state.leadNames);
       for (final payment in order.payments) {
         allPayments.add(_PaymentItem(payment, order, leadName));
       }
@@ -925,108 +929,90 @@ class _SalesScreenState extends State<SalesScreen>
       ),
     );
   }
+  /// the company's real stock (Inventory table, same numbers as the web portal)
   Widget _buildInventoryTab() {
-    // Mock inventory data matching the design
-    final List<Map<String, dynamic>> products = [
-      {
-        'name': 'TRANSPORT',
-        'subname': 'Stock Out',
-        'initials': 'TR',
-        'stock': -10,
-        'isStockOut': true,
-      },
-      {
-        'name': 'ZINC SPRAY 200ML',
-        'subname': 'ZINC SPRAY',
-        'initials': 'ZS',
-        'stock': 2924,
-        'isStockOut': false,
-      },
-      {
-        'name': 'ZINC SPRAY 400ML',
-        'subname': 'ZINC SPRAY',
-        'initials': 'ZS',
-        'stock': 2980,
-        'isStockOut': false,
-      },
-      {
-        'name': 'ZINC SPRAY 500ML',
-        'subname': 'ZINC SPRAY',
-        'initials': 'ZS',
-        'stock': 2639,
-        'isStockOut': false,
-      },
-    ];
-
-    return ListView.separated(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-      itemCount: products.length,
-      separatorBuilder: (context, index) => const Divider(height: 32),
-      itemBuilder: (context, index) {
-        final p = products[index];
-        return Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Container(
-              width: 56,
-              height: 56,
-              decoration: BoxDecoration(
-                color: const Color(0xFFE8EAF6),
-                borderRadius: BorderRadius.circular(8),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                p['initials'],
-                style: const TextStyle(color: _kPrimaryBlue, fontWeight: FontWeight.bold, fontSize: 18),
-              ),
+    return FutureBuilder<List<InventoryProduct>>(
+      future: _inventoryFuture ??= InventoryService.products(),
+      builder: (context, snap) {
+        if (snap.connectionState != ConnectionState.done) {
+          return const Center(child: CircularProgressIndicator());
+        }
+        if (snap.hasError) {
+          return Center(
+            child: TextButton.icon(
+              onPressed: () => setState(() => _inventoryFuture = null),
+              icon: const Icon(Icons.refresh),
+              label: const Text('Could not load stock. Tap to retry.'),
             ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: Column(
+          );
+        }
+        final products = snap.data ?? const <InventoryProduct>[];
+        if (products.isEmpty) {
+          return Center(
+            child: Padding(
+              padding: const EdgeInsets.all(24),
+              child: Text('No products in Inventory yet.', style: TextStyle(color: Colors.grey.shade600)),
+            ),
+          );
+        }
+        return RefreshIndicator(
+          onRefresh: () async {
+            setState(() => _inventoryFuture = InventoryService.products());
+            await _inventoryFuture;
+          },
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+            itemCount: products.length,
+            separatorBuilder: (context, index) => const Divider(height: 32),
+            itemBuilder: (context, index) {
+              final p = products[index];
+              final qty = p.quantity == p.quantity.roundToDouble() ? p.quantity.toStringAsFixed(0) : p.quantity.toStringAsFixed(2);
+              final label = !p.trackStock ? 'Service' : (p.isOutOfStock ? 'Out of Stock' : (p.isLow ? 'Low Stock' : 'In Stock'));
+              final bad = p.trackStock && (p.isOutOfStock || p.isLow);
+              final tone = !p.trackStock ? Colors.blueGrey : (bad ? Colors.red : Colors.green);
+              return Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    p['name'],
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: Colors.black87),
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(color: const Color(0xFFE8EAF6), borderRadius: BorderRadius.circular(8)),
+                    alignment: Alignment.center,
+                    child: Text(p.initials, style: const TextStyle(color: _kPrimaryBlue, fontWeight: FontWeight.bold, fontSize: 18)),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    p['subname'],
-                    style: const TextStyle(color: Colors.grey, fontSize: 13),
-                  ),
-                ],
-              ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Text(
-                  p['stock'].toString(),
-                  style: TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 15,
-                    color: p['isStockOut'] ? Colors.red : Colors.green,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                  decoration: BoxDecoration(
-                    color: p['isStockOut'] ? Colors.red.shade100 : Colors.green.shade100,
-                    borderRadius: BorderRadius.circular(4),
-                  ),
-                  child: Text(
-                    p['isStockOut'] ? 'Low Stock' : 'In Stock',
-                    style: TextStyle(
-                      color: p['isStockOut'] ? Colors.red.shade700 : Colors.green.shade700,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(p.name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15, color: Colors.black87)),
+                        const SizedBox(height: 4),
+                        Text(
+                          [if (p.category.isNotEmpty) p.category, if (p.rate > 0) '\u20b9${p.rate.toStringAsFixed(p.rate == p.rate.roundToDouble() ? 0 : 2)}'].join(' \u00b7 '),
+                          style: const TextStyle(color: Colors.grey, fontSize: 13),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
-            ),
-          ],
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        p.trackStock ? '$qty ${p.unit}'.trim() : '-',
+                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: tone),
+                      ),
+                      const SizedBox(height: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(color: tone.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(4)),
+                        child: Text(label, style: TextStyle(color: tone, fontSize: 11, fontWeight: FontWeight.w600)),
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
+          ),
         );
       },
     );

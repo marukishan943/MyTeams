@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
+import 'add_customer_screen.dart';
 import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
@@ -178,6 +179,21 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
             ),
             actions: _tabController.index == 0
                 ? [
+                    if (RolePermissionService.instance.canEditCustomer)
+                      IconButton(
+                        icon: const Icon(Icons.edit_outlined, color: Colors.white),
+                        tooltip: 'Edit',
+                        onPressed: () async {
+                          final detailBloc = context.read<CustomerDetailBloc>();
+                          await Navigator.of(context).push(MaterialPageRoute(
+                            builder: (_) => BlocProvider.value(
+                              value: sl<CustomerBloc>(),
+                              child: AddCustomerScreen(existing: customer),
+                            ),
+                          ));
+                          detailBloc.add(RefreshCustomerDetail(customer.id));
+                        },
+                      ),
                     if (RolePermissionService.instance.canDeleteCustomer)
                       IconButton(
                         icon: const Icon(Icons.delete_outline, color: Colors.white),

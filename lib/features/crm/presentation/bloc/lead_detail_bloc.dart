@@ -77,11 +77,17 @@ class LeadDetailBloc extends Bloc<LeadDetailEvent, LeadDetailState> {
         country: data['country'] ?? existing.country,
         date: data['date'] ?? existing.date,
         source: data['source'] ?? existing.source,
-        stage: data['stage'] ?? existing.stage,
+        sourceKey: data['sourceKey'],
+        stage: data['stage'],
+        stageKey: data['stageKey'],
         rating: data['rating'] ?? existing.rating,
         title: data['title'] ?? existing.title,
         value: data['value'] ?? existing.value,
         note: data['note'] ?? existing.note,
+        latLong: data['latLong'],
+        campaign: data['campaign'],
+        customFields: data['customFields'],
+        visitImages: data['visitImages'],
         isClosed: data['isClosed'] ?? existing.isClosed,
       );
       await leadRepository.updateLead(updated);
@@ -232,7 +238,8 @@ class LeadDetailBloc extends Bloc<LeadDetailEvent, LeadDetailState> {
       AddOrderEvent event, Emitter<LeadDetailState> emit) async {
     try {
       await leadRepository.addLeadOrder(event.order);
-      final updatedOrders = await leadRepository.getLeadOrders(event.order.leadId);
+      final o = event.order;
+      final updatedOrders = await leadRepository.getLeadOrders(o.leadId.isNotEmpty ? o.leadId : o.customerId);
       if (state is LeadDetailLoaded) {
         final current = state as LeadDetailLoaded;
         emit(current.copyWith(orders: updatedOrders));
@@ -247,7 +254,8 @@ class LeadDetailBloc extends Bloc<LeadDetailEvent, LeadDetailState> {
       UpdateOrderEvent event, Emitter<LeadDetailState> emit) async {
     try {
       await leadRepository.updateLeadOrder(event.order);
-      final updatedOrders = await leadRepository.getLeadOrders(event.order.leadId);
+      final o = event.order;
+      final updatedOrders = await leadRepository.getLeadOrders(o.leadId.isNotEmpty ? o.leadId : o.customerId);
       if (state is LeadDetailLoaded) {
         final current = state as LeadDetailLoaded;
         emit(current.copyWith(orders: updatedOrders));

@@ -68,8 +68,8 @@ class CustomerRemoteDataSourceImpl implements CustomerRemoteDataSource {
   Future<CustomerModel> createCustomer(CustomerModel customer) async {
     try {
       final json = customer.toJson(includeId: false);
-      // empty number -> the database assigns the next number of this company (same as the web portal)
-      json['customer_number'] = '';
+      // the ID typed on the form (web: "ID"); empty -> the database assigns the next number of this company
+      json['customer_number'] = customer.customerNumber.trim();
       // "Created by" = the signed-in person, as on the web portal
       final me = RolePermissionService.instance.userName;
       json['created_by'] = me.isNotEmpty ? me : (supabaseClient.auth.currentUser?.email ?? '');
@@ -85,9 +85,9 @@ class CustomerRemoteDataSourceImpl implements CustomerRemoteDataSource {
   Future<CustomerModel> updateCustomer(CustomerModel customer) async {
     try {
       final json = customer.toJson(includeId: false);
-      // never change who created it or its number from an edit
+      // never change who created it from an edit; the ID can be changed, as on the web
       json.remove('created_by');
-      json.remove('customer_number');
+      if (customer.customerNumber.trim().isEmpty) json.remove('customer_number');
       final response = await supabaseClient.from('customers').update(json).eq('id', customer.id).select().single();
       return CustomerModel.fromJson(response);
     } catch (e) {
