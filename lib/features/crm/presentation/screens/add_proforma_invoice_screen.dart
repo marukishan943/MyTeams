@@ -129,7 +129,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
         final out = <dynamic>[];
         const page = 1000;
         for (var from = 0;; from += page) {
-          final rows = await client.from(table).select(cols).order('created_at', ascending: false).range(from, from + page - 1) as List<dynamic>;
+          final rows = await client.from(table).select(cols).order('created_at', ascending: false).order('id').range(from, from + page - 1) as List<dynamic>;
           out.addAll(rows);
           if (rows.length < page) break;
         }

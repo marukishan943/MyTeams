@@ -1,3 +1,4 @@
+import '../../../../core/services/crm_lists_service.dart';
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -33,12 +34,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
     super.dispose();
   }
 
-  void _showFilterDialog(List<Customer> allCustomers) {
+  Future<void> _showFilterDialog(List<Customer> allCustomers) async {
+    // the company's customer categories (web Settings → Customer Categories), not fixed names
+    final categories = (await CrmListsService.customerCategories()).names;
+    if (!mounted) return;
     final state = context.read<CustomerBloc>().state;
     String currentStaff = 'All';
     String currentCategory = 'All';
     String currentStatus = 'All';
-    String currentTerritory = 'All';
     DateTime? currentStartDate;
     DateTime? currentEndDate;
 
@@ -46,7 +49,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
       currentStaff = state.selectedStaff;
       currentCategory = state.selectedCategory;
       currentStatus = state.selectedStatus;
-      currentTerritory = state.selectedTerritory;
       currentStartDate = state.startDate;
       currentEndDate = state.endDate;
     }
@@ -54,11 +56,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final uniqueStaff = {'All', ...allCustomers.map((c) => c.staffName).where((s) => s.isNotEmpty)};
     final staffList = uniqueStaff.toList();
 
-    final uniqueTerritories = {
-      'All',
-      ...allCustomers.map((c) => c.territory).where((t) => t.isNotEmpty && t != 'Please Select')
-    };
-    final territoryList = uniqueTerritories.toList();
 
     showDialog(
       context: context,
@@ -66,7 +63,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
         String tempStaff = currentStaff;
         String tempCategory = currentCategory;
         String tempStatus = currentStatus;
-        String tempTerritory = currentTerritory;
         DateTime? tempStart = currentStartDate;
         DateTime? tempEnd = currentEndDate;
 
@@ -106,8 +102,8 @@ class _CustomersScreenState extends State<CustomersScreen> {
                           ),
                           const SizedBox(height: 18),
 
-                          // Reference
-                          const Text('Reference', style: TextStyle(color: Colors.grey, fontSize: 13)),
+                          // Staff (web: Staff)
+                          const Text('Staff', style: TextStyle(color: Colors.grey, fontSize: 13)),
                           const SizedBox(height: 4),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
@@ -168,13 +164,15 @@ class _CustomersScreenState extends State<CustomersScreen> {
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
                                 isExpanded: true,
-                                value: tempCategory,
+                                value: categories.contains(tempCategory) ? tempCategory : 'All',
                                 icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),
-                                items: const [
-                                  DropdownMenuItem(value: 'All', child: Text('All', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
-                                  DropdownMenuItem(value: 'Retailer', child: Text('Retailer', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
-                                  DropdownMenuItem(value: 'Distributor', child: Text('Distributor', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
-                                  DropdownMenuItem(value: 'Other', child: Text('Other', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
+                                items: [
+                                  for (final c in ['All', ...categories])
+                                    DropdownMenuItem(
+                                      value: c,
+                                      child: Text(c,
+                                          style: const TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500)),
+                                    ),
                                 ],
                                 onChanged: (newValue) {
                                   if (newValue != null) {
@@ -209,44 +207,6 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                 onChanged: (newValue) {
                                   if (newValue != null) {
                                     setDialogState(() => tempStatus = newValue);
-                                  }
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Territory
-                          const Text('Territory', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                isExpanded: true,
-                                value: territoryList.contains(tempTerritory) ? tempTerritory : 'All',
-                                icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),
-                                items: territoryList.map((String value) {
-                                  return DropdownMenuItem<String>(
-                                    value: value,
-                                    child: Text(
-                                      value,
-                                      style: const TextStyle(
-                                        fontSize: 15,
-                                        color: Color(0xFF1E293B),
-                                        fontWeight: FontWeight.w500,
-                                      ),
-                                    ),
-                                  );
-                                }).toList(),
-                                onChanged: (newValue) {
-                                  if (newValue != null) {
-                                    setDialogState(() => tempTerritory = newValue);
                                   }
                                 },
                               ),
@@ -356,7 +316,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
                                     staffName: tempStaff,
                                     category: tempCategory,
                                     status: tempStatus,
-                                    territory: tempTerritory,
+                                    territory: 'All',
                                     startDate: tempStart,
                                     endDate: tempEnd,
                                   ));

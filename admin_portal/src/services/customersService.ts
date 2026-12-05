@@ -13,6 +13,7 @@ export const customersService = {
           )
           .neq('customer_number', 'SYS_CONFIG')
           .order('created_at', { ascending: false })
+          .order('id', { ascending: false }) // unique last key so the pages never overlap
           .range(from, to) as unknown as PromiseLike<{ data: Customer[] | null; error: unknown }>
       );
     } catch (error) {

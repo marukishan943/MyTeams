@@ -18,7 +18,8 @@ export const salesService = {
     let data: SalesOrder[];
     const load = (cols: string) =>
       fetchAllRows<SalesOrder>((from, to) => {
-        let query = supabase.from('lead_orders').select(cols).order('date', { ascending: false }).order('created_at', { ascending: false });
+        let query = supabase.from('lead_orders').select(cols).order('date', { ascending: false }).order('created_at', { ascending: false })
+          .order('id', { ascending: false }); // unique last key so the pages never overlap
         if (type) query = query.eq('type', type);
         return query.range(from, to) as unknown as PromiseLike<{ data: SalesOrder[] | null; error: unknown }>;
       });

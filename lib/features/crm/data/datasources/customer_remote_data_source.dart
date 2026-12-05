@@ -44,7 +44,7 @@ class CustomerRemoteDataSourceImpl implements CustomerRemoteDataSource {
         if (staffName != null && staffName.isNotEmpty && staffName != 'All') {
           query = query.ilike('staff_name', '%$staffName%');
         }
-        final page = await query.order('created_at', ascending: false).range(from, from + _pageSize - 1) as List<dynamic>;
+        final page = await query.order('created_at', ascending: false).order('id').range(from, from + _pageSize - 1) as List<dynamic>;
         all.addAll(page.map((json) => CustomerModel.fromJson(json as Map<String, dynamic>)));
         if (page.length < _pageSize) break;
       }

@@ -345,6 +345,7 @@ class CrmTaskService {
           .select(_withRelated)
           .or('status.eq.pending,completed_at.gte.$since')
           .order('due_at', ascending: true)
+          .order('id')
           .range(from, from + page - 1) as List<dynamic>;
       all.addAll(rows.map((r) => CrmTask.fromJson(Map<String, dynamic>.from(r as Map))));
       if (rows.length < page) break;

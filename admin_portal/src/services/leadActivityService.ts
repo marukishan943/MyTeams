@@ -22,6 +22,7 @@ export const leadActivityService = {
         .gte('created_at', fromIso)
         .lt('created_at', toIso)
         .order('created_at', { ascending: true })
+        .order('id', { ascending: true }) // unique last key so the pages never overlap
         .range(from, to) as unknown as PromiseLike<{ data: LeadActivityNote[] | null; error: unknown }>
     );
     return rows.map((r) => ({ ...r, is_system: !!r.is_system, staff_name: r.staff_name || '' }));

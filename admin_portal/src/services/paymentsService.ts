@@ -34,7 +34,7 @@ const orderLabel = (o?: OrderRef) =>
 export const paymentsService = {
   async fetchPayments(): Promise<PaymentRecord[]> {
     const payments = await fetchAllRows<PaymentRow>((from, to) =>
-      supabase.from('order_payments').select('*').order('date', { ascending: false }).range(from, to) as unknown as PromiseLike<{ data: PaymentRow[] | null; error: unknown }>
+      supabase.from('order_payments').select('*').order('date', { ascending: false }).order('id', { ascending: false }).range(from, to) as unknown as PromiseLike<{ data: PaymentRow[] | null; error: unknown }>
     );
     if (!payments.length) return [];
 

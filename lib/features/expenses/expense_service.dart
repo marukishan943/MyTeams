@@ -185,6 +185,7 @@ class ExpenseService {
               'receipt_url, decision_comments, head, attachments, created_at')
           .order('date', ascending: false)
           .order('created_at', ascending: false)
+          .order('id')
           .range(from, from + page - 1) as List<dynamic>;
       out.addAll(rows.map((r) => Expense.fromJson(Map<String, dynamic>.from(r as Map))));
       if (rows.length < page) break;

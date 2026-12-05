@@ -150,6 +150,7 @@ class DispatchService {
           .not('dispatch', 'is', null)
           .neq('status', 'cancelled')
           .order('date', ascending: false)
+          .order('id')
           .range(from, from + page - 1);
       for (final r in rows) {
         final o = LeadOrderModel.fromJson(Map<String, dynamic>.from(r));

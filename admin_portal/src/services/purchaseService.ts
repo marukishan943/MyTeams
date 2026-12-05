@@ -244,6 +244,13 @@ export const purchaseService = {
         .select('product_id,doc_type,qty_in,qty_out,date,created_at')
         .order('date', { ascending: true })
         .order('created_at', { ascending: true })
+        // the ledger view has no id: sort on every column read so rows that tie are identical and the
+        // 1000-row pages can never count a different line twice or skip one
+        .order('doc_id', { ascending: true })
+        .order('product_id', { ascending: true })
+        .order('doc_type', { ascending: true })
+        .order('qty_in', { ascending: true })
+        .order('qty_out', { ascending: true })
         .range(from, from + PAGE - 1);
       if (error) throw friendly(error);
       for (const r of data || []) {

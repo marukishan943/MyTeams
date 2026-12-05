@@ -22,28 +22,10 @@ class LeadBloc extends Bloc<LeadEvent, LeadState> {
     on<RefreshLeads>(_onRefreshLeads);
   }
 
+  /// The Leads screen loads its own pages from the server (LeadListService), so this only tells it
+  /// to reload; nothing is downloaded here (all ~4,000 leads at once was slow on mobile data).
   Future<void> _onLoadLeads(LoadLeads event, Emitter<LeadState> emit) async {
-    emit(const LeadLoading());
-    try {
-      final allLeads = await leadRepository.getLeads();
-      // open / closed follows the stage's setting, exactly like the web's lead list
-      // (the saved is_closed flag is out of date on older leads)
-      final stages = LeadStagesService.instance;
-      final openLeads = allLeads.where((l) => !stages.isClosed(l.stageCode)).toList();
-      final closedLeads = allLeads.where((l) => stages.isClosed(l.stageCode)).toList();
-      final stats = await leadRepository.getLeadStats();
-
-      emit(LeadsLoaded(
-        allLeads: allLeads,
-        openLeads: openLeads,
-        closedLeads: closedLeads,
-        filteredOpenLeads: openLeads,
-        filteredClosedLeads: closedLeads,
-        stats: stats,
-      ));
-    } catch (e) {
-      emit(LeadError(e.toString()));
-    }
+    emit(LeadListChanged(DateTime.now().microsecondsSinceEpoch));
   }
 
   Future<void> _onLoadLeadStats(

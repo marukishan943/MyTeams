@@ -125,6 +125,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         final rows = await Supabase.instance.client
             .from('customers')
             .select('customer_number')
+            .order('id')
             .range(from, from + 999) as List<dynamic>;
         for (final r in rows) {
           final n = int.tryParse((r['customer_number'] ?? '').toString().replaceAll(RegExp(r'\D'), '')) ?? 0;

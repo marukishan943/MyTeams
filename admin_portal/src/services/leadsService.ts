@@ -50,6 +50,9 @@ export const leadsService = {
           .select(LEAD_COLUMNS)
           .order('date', { ascending: false })
           .order('created_at', { ascending: false })
+          // many imported leads share the same date + time: without a unique last key the 1000-row pages
+          // overlap (some leads counted twice, others missed)
+          .order('id', { ascending: false })
           .range(from, to) as unknown as PromiseLike<{ data: Lead[] | null; error: unknown }>
       );
     } catch (error) {

@@ -88,6 +88,7 @@ class SalesBloc extends Bloc<SalesEvent, SalesState> {
             .from('lead_orders')
             .select('*, order_payments(*)')
             .order('created_at', ascending: false)
+            .order('id') // unique last key: 1000-row pages must not overlap
             .range(from, from + 999) as List<dynamic>;
         rows.addAll(page);
         if (page.length < 1000) break;

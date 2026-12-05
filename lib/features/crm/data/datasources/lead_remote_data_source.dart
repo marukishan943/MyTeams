@@ -78,6 +78,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       final response = await query
           .order('date', ascending: false)
           .order('created_at', ascending: false)
+          .order('id', ascending: false) // unique last key: pages must not overlap (bulk-imported leads share a date)
           .range(from, from + _pageSize - 1);
       final page = (response as List<dynamic>)
           .map((json) => LeadModel.fromJson(json as Map<String, dynamic>))
@@ -169,6 +170,7 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
       final page = await supabaseClient
           .from('leads')
           .select('stage')
+          .order('id')
           .range(from, from + _pageSize - 1) as List<dynamic>;
       list.addAll(page);
       if (page.length < _pageSize) break;

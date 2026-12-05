@@ -17,6 +17,16 @@ class LeadLoading extends LeadState {
   const LeadLoading();
 }
 
+/// the lead list changed (a lead was added / edited / deleted): the Leads screen reloads its page
+/// from the server (it no longer keeps every lead in memory)
+class LeadListChanged extends LeadState {
+  final int stamp;
+  const LeadListChanged(this.stamp);
+
+  @override
+  List<Object?> get props => [stamp];
+}
+
 class LeadsLoaded extends LeadState {
   final List<Lead> allLeads;
   final List<Lead> openLeads;
