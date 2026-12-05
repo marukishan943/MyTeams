@@ -20,6 +20,8 @@ import '../../../tasks/related_tasks_view.dart';
 import '../../../tasks/task_form_screen.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../widgets/customer_sales_view.dart';
+import '../widgets/send_message_sheet.dart';
+import '../../data/services/message_templates.dart';
 import 'add_proforma_invoice_screen.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -203,12 +205,104 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
     }
   }
 
-  Future<void> _openWhatsApp(String phoneNumber) async {
-    final cleanPhone = phoneNumber.replaceAll(RegExp(r'[^0-9]'), '');
-    final uri = Uri.parse('https://wa.me/$cleanPhone');
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
+  /// web SendMessageModal (module Customers): pick a company template, check it, then open WhatsApp / mail
+  Future<void> _sendMessage(Customer customer, String channel) async {
+    await SendMessageSheet.show(
+      context,
+      channel: channel,
+      module: 'Customers',
+      target: MessageTarget(
+        name: customer.name,
+        company: customer.company,
+        phone: customer.phone,
+        email: customer.email,
+        staffName: customer.staffName,
+        id: customer.customerNumber,
+      ),
+    );
+  }
+
+  Future<void> _openUrl(Uri uri) async {
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open this link'), behavior: SnackBarBehavior.floating),
+      );
     }
+  }
+
+  /// web customer detail: Phone, Email, Website (Basic Details) and GST, Location, Street / Area, City,
+  /// State, Pincode, Country (Address Details)
+  List<Widget> _customerDetailRows(Customer c) {
+    final street = c.address.trim().isNotEmpty ? c.address.trim() : c.street.trim();
+    final hasAddress = [street, c.area, c.city, c.state, c.pincode, c.country].any((e) => e.trim().isNotEmpty);
+    final rows = <Widget>[
+      if (c.phone.isNotEmpty) _infoRow(Icons.phone_outlined, 'Phone', c.phone, () => _makePhoneCall(c.phone)),
+      if (c.email.isNotEmpty) _infoRow(Icons.email_outlined, 'Email', c.email, () => _sendMessage(c, 'email')),
+      if (c.website.isNotEmpty)
+        _infoRow(
+          Icons.language_outlined,
+          'Website',
+          c.website,
+          () => _openUrl(Uri.parse(RegExp(r'^https?:', caseSensitive: false).hasMatch(c.website) ? c.website : 'https://${c.website}')),
+        ),
+      if (c.gst.isNotEmpty) _infoRow(Icons.percent, 'GST', c.gst),
+      if (c.latLong.isNotEmpty)
+        _infoRow(Icons.navigation_outlined, 'Location', c.latLong,
+            () => _openUrl(Uri.parse('https://www.google.com/maps?q=${Uri.encodeComponent(c.latLong)}'))),
+      if (street.isNotEmpty) _infoRow(Icons.map_outlined, c.area.trim().isNotEmpty ? 'Street' : 'Area', street),
+      if (c.area.trim().isNotEmpty && c.area.trim() != street) _infoRow(Icons.map_outlined, 'Area', c.area.trim()),
+      if (c.city.isNotEmpty) _infoRow(Icons.location_city_outlined, 'City', c.city),
+      if (c.state.isNotEmpty) _infoRow(Icons.location_on_outlined, 'State', c.state),
+      if (c.pincode.isNotEmpty) _infoRow(Icons.tag, 'Pincode', c.pincode),
+      if (c.country.isNotEmpty) _infoRow(Icons.flag_outlined, 'Country', c.country),
+    ];
+    if (c.gst.isEmpty && !hasAddress && c.latLong.isEmpty) {
+      rows.add(const Padding(
+        padding: EdgeInsets.symmetric(vertical: 8),
+        child: Text('No address details.', style: TextStyle(fontSize: 13, color: Colors.grey)),
+      ));
+    }
+    return rows;
+  }
+
+  Widget _infoRow(IconData icon, String label, String value, [VoidCallback? onTap]) {
+    final row = Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Icon(icon, size: 18, color: const Color(0xFF64748B)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(label, style: const TextStyle(fontSize: 12, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: onTap != null ? _kPrimaryBlue : const Color(0xFF0F172A),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+    return onTap == null ? row : InkWell(onTap: onTap, child: row);
   }
 
   Future<void> _showDeleteDialog(Customer customer) async {
@@ -501,32 +595,10 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                 ),
                 const SizedBox(height: 12),
 
-                // Territory + Staff Row
+                // Staff (web: Staff · Unassigned; the old Territory badge is not on the web)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    if (customer.territory.isNotEmpty) ...[
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 12, vertical: 6),
-                        decoration: BoxDecoration(
-                          color: Colors.transparent,
-                          borderRadius: BorderRadius.circular(4),
-                          border: Border.all(
-                              color: const Color(0xFF1A237E), width: 1.5),
-                        ),
-                        child: Text(
-                          customer.territory,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Color(0xFF1A237E),
-                            letterSpacing: 0.5,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                    ],
                     Container(
                       padding:
                           const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -544,7 +616,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                           Text(
                             customer.staffName.isNotEmpty
                                 ? customer.staffName
-                                : 'No Reference',
+                                : 'Unassigned',
                             style: const TextStyle(
                               fontSize: 13,
                               color: Color(0xFF334155),
@@ -581,7 +653,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                     ),
                     const SizedBox(width: 14),
                     GestureDetector(
-                      onTap: () => _openWhatsApp(customer.phone),
+                      onTap: () => _sendMessage(customer, 'whatsapp'),
                       child: Container(
                         width: 44,
                         height: 44,
@@ -597,10 +669,35 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                         ),
                       ),
                     ),
+                    const SizedBox(width: 14),
+                    GestureDetector(
+                      onTap: () => _sendMessage(customer, 'email'),
+                      child: Container(
+                        width: 44,
+                        height: 44,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white,
+                          border: Border.all(color: _kPrimaryBlue, width: 1.5),
+                        ),
+                        child: const Icon(
+                          Icons.email_outlined,
+                          color: _kPrimaryBlue,
+                          size: 20,
+                        ),
+                      ),
+                    ),
                   ],
                 ),
               ],
             ),
+          ),
+
+          // ─── web Basic Details + Address Details ─────────────────────
+          Container(
+            color: Colors.white,
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            child: Column(children: _customerDetailRows(customer)),
           ),
 
           // ─── ADDITIONAL DETAIL ─────────────────────────────────────────

@@ -14,7 +14,9 @@ import '../../domain/entities/lead_note.dart';
 import '../../domain/entities/lead_visit.dart';
 import '../../domain/entities/lead_order.dart';
 import '../../domain/utils/lead_audit_helper.dart';
-import '../../domain/utils/whatsapp_template_helper.dart';
+import '../../../../core/services/crm_lists_service.dart';
+import '../../data/services/message_templates.dart';
+import '../widgets/send_message_sheet.dart';
 import '../bloc/lead_detail_bloc.dart';
 import '../bloc/lead_detail_event.dart';
 import '../bloc/lead_detail_state.dart';
@@ -48,6 +50,8 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
   bool _salesFabExpanded = false;
   /// bumps to reload the Tasks tab
   int _tasksVersion = 0;
+  /// the company's custom lead fields (web Settings → Custom Fields), shown under Lead Details like the web
+  List<CustomFieldDef> _leadFields = const [];
 
   @override
   void initState() {
@@ -59,6 +63,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
       });
     });
     context.read<LeadDetailBloc>().add(LoadLeadDetail(widget.leadId));
+    CrmListsService.customFields('lead', skip: const ['reference', 'note', 'image']).then((f) {
+      if (mounted) setState(() => _leadFields = f);
+    });
   }
 
   @override
@@ -538,7 +545,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                           ConstrainedBox(
                             constraints: BoxConstraints(maxWidth: screenWidth * 0.4),
                             child: Text(
-                              lead.staffName.isNotEmpty ? lead.staffName : 'No Reference',
+                              lead.staffName.isNotEmpty ? lead.staffName : 'Unassigned',
                               style: TextStyle(
                                 fontSize: isSmall ? 11.5 : 12.5,
                                 fontWeight: FontWeight.w600,
@@ -621,7 +628,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                       tooltip: 'WhatsApp',
                       borderColor: const Color(0xFFBBF7D0),
                       bgColor: const Color(0xFFF0FDF4),
-                      onTap: () => _openWhatsApp(lead.phone, lead),
+                      onTap: () => _sendMessage(lead, 'whatsapp'),
                       isSmall: isSmall,
                     ),
                     SizedBox(width: isSmall ? 10 : 14),
@@ -630,7 +637,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                       tooltip: 'Mail',
                       borderColor: const Color(0xFFCBD5E1),
                       bgColor: const Color(0xFFF8FAFC),
-                      onTap: () => _sendEmail(lead.email, lead.name),
+                      onTap: () => _sendMessage(lead, 'email'),
                       isSmall: isSmall,
                     ),
                   ],
@@ -649,66 +656,184 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
               vertical: 16,
             ),
             child: Column(
-              children: [
-                _buildDetailRow(
-                  icon: Icons.access_time_outlined,
-                  label: 'Created On',
-                  value: DateFormat('dd MMM yyyy hh:mm a')
-                      .format(lead.createdAt),
-                ),
-                if (lead.company.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.business_outlined,
-                    label: 'Company',
-                    value: lead.company,
-                  ),
-                if (lead.phone.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.phone_outlined,
-                    label: 'Phone',
-                    value: lead.phone,
-                  ),
-                if (lead.email.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.email_outlined,
-                    label: 'Email',
-                    value: lead.email,
-                  ),
-                if (lead.territory.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.location_on_outlined,
-                    label: 'Territory',
-                    value: lead.territory,
-                  ),
-                if (lead.staffName.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.badge_outlined,
-                    label: 'Reference',
-                    value: lead.staffName,
-                  ),
-                if (lead.value > 0)
-                  _buildDetailRow(
-                    icon: Icons.currency_rupee_outlined,
-                    label: 'Value',
-                    value: '₹${NumberFormat('#,##,###').format(lead.value)}',
-                  ),
-                if (lead.title.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.title_outlined,
-                    label: 'Title',
-                    value: lead.title,
-                  ),
-                if (lead.note.isNotEmpty)
-                  _buildDetailRow(
-                    icon: Icons.note_outlined,
-                    label: 'Note',
-                    value: lead.note,
-                  ),
-              ],
+              children: _leadDetailRows(lead),
             ),
           ),
           const SizedBox(height: 100), // bottom padding for FABs
         ],
+      ),
+    );
+  }
+
+  /// Web lead detail (Contact Details + Lead Details): company, phones, emails, website, GST, address,
+  /// staff, date, title, value, campaign, note, the company's custom fields, attachment and images.
+  List<Widget> _leadDetailRows(Lead lead) {
+    final extras = _extraContacts(lead.customFields['extra_contacts']);
+    // web: address, city, state, pincode, country — a part the address text already holds is not repeated
+    final parts = <String>[];
+    for (final p in [lead.address, lead.city, lead.state, lead.pincode, lead.country].map((e) => e.trim())) {
+      if (p.isNotEmpty && !parts.join(', ').toLowerCase().contains(p.toLowerCase())) parts.add(p);
+    }
+    final address = parts.join(', ');
+    final attachment = lead.customFields['attachment'];
+    final attachmentPath = attachment is Map ? (attachment['path'] ?? '').toString() : '';
+    final attachmentName = attachment is Map ? (attachment['name'] ?? 'Attachment').toString() : '';
+    return [
+      _buildDetailRow(
+        icon: Icons.calendar_today_outlined,
+        label: 'Date',
+        value: DateFormat('dd MMM yyyy').format(lead.date),
+      ),
+      if (lead.company.isNotEmpty) _buildDetailRow(icon: Icons.business_outlined, label: 'Company', value: lead.company),
+      if (lead.phone.isNotEmpty)
+        _buildDetailRow(icon: Icons.phone_outlined, label: 'Phone', value: lead.phone, onTap: () => _makeCall(lead.phone)),
+      if (lead.email.isNotEmpty)
+        _buildDetailRow(icon: Icons.email_outlined, label: 'Email', value: lead.email, onTap: () => _sendMessage(lead, 'email')),
+      // extra numbers / emails: reference only (Call, WhatsApp and Email use the main ones, like the web)
+      for (final p in extras.phones)
+        _buildDetailRow(
+          icon: Icons.phone_outlined,
+          label: p.label.isNotEmpty ? 'Phone (${p.label})' : 'Alt. Phone',
+          value: p.value,
+          onTap: () => _makeCall(p.value),
+        ),
+      for (final m in extras.emails)
+        _buildDetailRow(
+          icon: Icons.email_outlined,
+          label: m.label.isNotEmpty ? 'Email (${m.label})' : 'Alt. Email',
+          value: m.value,
+          onTap: () => _openUrl(Uri(scheme: 'mailto', path: m.value)),
+        ),
+      if (lead.website.isNotEmpty)
+        _buildDetailRow(
+          icon: Icons.language_outlined,
+          label: 'Website',
+          value: lead.website,
+          onTap: () => _openUrl(Uri.parse(RegExp(r'^https?:', caseSensitive: false).hasMatch(lead.website)
+              ? lead.website
+              : 'https://${lead.website}')),
+        ),
+      if (lead.gst.isNotEmpty) _buildDetailRow(icon: Icons.receipt_long_outlined, label: 'GST No.', value: lead.gst),
+      if (address.isNotEmpty || lead.latLong.isNotEmpty)
+        _buildDetailRow(
+          icon: Icons.location_on_outlined,
+          label: 'Address',
+          value: address.isNotEmpty ? address : lead.latLong,
+          onTap: () => _openUrl(Uri.parse(lead.latLong.isNotEmpty
+              ? 'https://www.google.com/maps?q=${Uri.encodeComponent(lead.latLong)}'
+              : 'https://www.google.com/maps/search/${Uri.encodeComponent(address)}')),
+        ),
+      _buildDetailRow(
+        icon: Icons.badge_outlined,
+        label: 'Staff',
+        value: lead.staffName.isNotEmpty ? lead.staffName : 'Unassigned',
+      ),
+      if (lead.title.isNotEmpty) _buildDetailRow(icon: Icons.title_outlined, label: 'Title', value: lead.title),
+      if (lead.value > 0)
+        _buildDetailRow(
+          icon: Icons.currency_rupee_outlined,
+          label: 'Value',
+          value: '₹${NumberFormat('#,##,###').format(lead.value)}',
+        ),
+      if (lead.campaign.isNotEmpty) _buildDetailRow(icon: Icons.campaign_outlined, label: 'Campaign', value: lead.campaign),
+      if (lead.note.isNotEmpty) _buildDetailRow(icon: Icons.note_outlined, label: 'Note', value: lead.note),
+      for (final f in _leadFields)
+        if ((lead.customFields[f.key] ?? '').toString().trim().isNotEmpty)
+          _buildDetailRow(icon: Icons.label_outline, label: f.label, value: lead.customFields[f.key].toString().trim()),
+      if (attachmentPath.isNotEmpty)
+        _buildDetailRow(
+          icon: Icons.attach_file,
+          label: 'Attachment',
+          value: attachmentName,
+          onTap: () => _openAttachment(attachmentPath),
+        ),
+      if (lead.visitImages.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: SizedBox(
+            height: 80,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                for (final url in lead.visitImages.where((u) => u.startsWith('http')))
+                  GestureDetector(
+                    onTap: () => _openUrl(Uri.parse(url)),
+                    child: Container(
+                      width: 80,
+                      margin: const EdgeInsets.only(right: 10),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(7),
+                        child: Image.network(url, fit: BoxFit.cover,
+                            errorBuilder: (_, __, ___) => const Icon(Icons.broken_image_outlined, color: Colors.grey)),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      _buildDetailRow(
+        icon: Icons.access_time_outlined,
+        label: 'Created On',
+        value: DateFormat('dd MMM yyyy hh:mm a').format(lead.createdAt),
+      ),
+    ];
+  }
+
+  /// web extraContacts: custom_fields.extra_contacts = {phones: [{value, label}], emails: [...]}
+  ({List<({String value, String label})> phones, List<({String value, String label})> emails}) _extraContacts(dynamic raw) {
+    List<({String value, String label})> clean(dynamic list) => list is List
+        ? list
+            .whereType<Map>()
+            .map((x) => (value: (x['value'] ?? '').toString().trim(), label: (x['label'] ?? '').toString().trim()))
+            .where((x) => x.value.isNotEmpty)
+            .toList()
+        : const [];
+    final m = raw is Map ? raw : const {};
+    return (phones: clean(m['phones']), emails: clean(m['emails']));
+  }
+
+  Future<void> _openUrl(Uri uri) async {
+    final ok = await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open this link'), behavior: SnackBarBehavior.floating),
+      );
+    }
+  }
+
+  /// web openLeadAttachment: the private file opens through a short-lived signed link
+  Future<void> _openAttachment(String path) async {
+    try {
+      final url = await Supabase.instance.client.storage.from('lead-attachments').createSignedUrl(path, 120);
+      await _openUrl(Uri.parse(url));
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not open attachment.'), behavior: SnackBarBehavior.floating),
+        );
+      }
+    }
+  }
+
+  /// web SendMessageModal (module Leads): pick a company template, check it, then open WhatsApp / mail
+  Future<void> _sendMessage(Lead lead, String channel) async {
+    await SendMessageSheet.show(
+      context,
+      channel: channel,
+      module: 'Leads',
+      target: MessageTarget(
+        name: lead.name,
+        company: lead.company,
+        phone: lead.phone,
+        email: lead.email,
+        staffName: lead.staffName,
+        id: lead.leadNumber,
+        stage: LeadStagesService.instance.of(lead.stageCode).name,
       ),
     );
   }
@@ -782,8 +907,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
     required IconData icon,
     required String label,
     required String value,
+    VoidCallback? onTap,
   }) {
-    return Padding(
+    final row = Padding(
       padding: const EdgeInsets.symmetric(vertical: 8),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
@@ -816,10 +942,10 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                 const SizedBox(height: 2),
                 Text(
                   value,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 14.5,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF0F172A),
+                    color: onTap != null ? _kPrimaryBlue : const Color(0xFF0F172A),
                   ),
                 ),
               ],
@@ -828,6 +954,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
         ],
       ),
     );
+    return onTap == null ? row : InkWell(onTap: onTap, child: row);
   }
 
   // ── TAB 2: Notes ─────────────────────────────────────────────────
@@ -1730,99 +1857,6 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Could not open phone dialer: $e'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _openWhatsApp(String phone, [Lead? lead]) async {
-    var cleanPhone = phone.replaceAll(RegExp(r'[^0-9]'), '');
-    if (cleanPhone.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No phone number provided for WhatsApp'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      return;
-    }
-
-    try {
-      final template = await WhatsAppTemplateHelper.getLeadDefaultTemplate();
-      final message = WhatsAppTemplateHelper.formatLeadMessage(template, lead, fallbackPhone: phone);
-      final launched = await WhatsAppTemplateHelper.openWhatsApp(phone: cleanPhone, message: message);
-      if (!launched && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not open WhatsApp on this device'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    } catch (_) {
-      final launched = await WhatsAppTemplateHelper.openWhatsApp(phone: cleanPhone);
-      if (!launched && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Could not open WhatsApp on this device'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _sendEmail(String email, [String? leadName]) async {
-    final cleanEmail = email.trim();
-    if (cleanEmail.isEmpty) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No email address provided for this lead'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-      return;
-    }
-
-    String? currentUserEmail;
-    try {
-      currentUserEmail = Supabase.instance.client.auth.currentUser?.email;
-    } catch (_) {}
-
-    final queryParameters = <String, String>{};
-    if (currentUserEmail != null && currentUserEmail.isNotEmpty) {
-      queryParameters['from'] = currentUserEmail;
-    }
-    queryParameters['subject'] = (leadName != null && leadName.trim().isNotEmpty)
-        ? 'Inquiry Follow-up - ${leadName.trim()}'
-        : 'Inquiry Follow-up';
-
-    final uri = Uri(
-      scheme: 'mailto',
-      path: cleanEmail,
-      query: queryParameters.entries
-          .map((e) =>
-              '${Uri.encodeComponent(e.key)}=${Uri.encodeComponent(e.value)}')
-          .join('&'),
-    );
-
-    try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri);
-      } else {
-        await launchUrl(uri);
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not open email client: $e'),
             behavior: SnackBarBehavior.floating,
           ),
         );

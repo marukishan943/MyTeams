@@ -9,7 +9,9 @@ import '../../core/di/injection_container.dart';
 import '../../theme/app_colors.dart';
 import '../../widgets/app_dialogs.dart';
 import '../crm/data/models/customer_model.dart';
-import '../crm/domain/utils/whatsapp_template_helper.dart';
+import '../../core/services/lead_stages_service.dart';
+import '../crm/data/services/message_templates.dart';
+import '../crm/presentation/widgets/send_message_sheet.dart';
 import '../crm/presentation/bloc/customer_bloc.dart';
 import '../crm/presentation/screens/customer_detail_screen.dart';
 import 'crm_task_service.dart';
@@ -389,7 +391,20 @@ class _CrmTaskDetailScreenState extends State<CrmTaskDetailScreen> {
                             () => launchUrl(Uri(scheme: 'tel', path: rel.phone.replaceAll(RegExp(r'[^0-9+]'), '')))),
                       if (rel.phone.isNotEmpty)
                         _smallButton(Icons.chat_outlined, 'WhatsApp', const Color(0xFF059669),
-                            () => WhatsAppTemplateHelper.openWhatsApp(phone: rel.phone)),
+                            // web TaskBoard: the company's Leads / Customers WhatsApp templates
+                            () => SendMessageSheet.show(
+                                  context,
+                                  channel: 'whatsapp',
+                                  module: rel.isLead ? 'Leads' : 'Customers',
+                                  target: MessageTarget(
+                                    name: rel.name,
+                                    company: rel.company,
+                                    phone: rel.phone,
+                                    staffName: rel.staffName,
+                                    id: rel.number,
+                                    stage: rel.isLead && rel.stage.isNotEmpty ? LeadStagesService.instance.of(rel.stage).name : '',
+                                  ),
+                                )),
                       if (!widget.fromRelated)
                         _smallButton(Icons.open_in_new, 'Open ${rel.kind.toLowerCase()}', AppColors.textSecondary, _openRelated,
                             outlined: true),
