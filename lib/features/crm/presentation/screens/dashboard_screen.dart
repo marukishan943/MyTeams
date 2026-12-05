@@ -11,6 +11,7 @@ import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../auth/presentation/bloc/auth_event.dart';
 import '../../../tasks/crm_task_service.dart';
 import '../../data/services/dispatch_service.dart';
+import 'add_proforma_invoice_screen.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -787,7 +788,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildDrawer(BuildContext context) {
     final user = sl<AuthRepository>().currentUser;
     final userEmail = user?.email ?? 'user@example.com';
-    final userInitial = userEmail.isNotEmpty ? userEmail[0].toUpperCase() : 'U';
+    // initials of the user's name like the web (IV SQUARE ADMIN -> IA), else the email's first letter
+    final nameParts = RolePermissionService.instance.userName.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    final userInitial = nameParts.isNotEmpty
+        ? (nameParts.length == 1 ? nameParts.first.substring(0, nameParts.first.length.clamp(0, 2)) : '${nameParts.first[0]}${nameParts.last[0]}').toUpperCase()
+        : (userEmail.isNotEmpty ? userEmail[0].toUpperCase() : 'U');
 
     return Drawer(
       backgroundColor: Colors.white,
@@ -864,25 +869,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   isSelected: true,
                   onTap: () => Navigator.pop(context),
                 ),
-                if (_moduleVisibility['leads'] != false && RolePermissionService.instance.canOpenLeads) ...[
+                // same order and names as the web menu
+                if (_taskManager)
+                  _buildDrawerTile(
+                    icon: Icons.assignment_turned_in_outlined,
+                    title: 'Tasks & Follow-up',
+                    badge: _tasksDue,
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openTasks();
+                    },
+                  ),
+                if (_moduleVisibility['leads'] != false && RolePermissionService.instance.canOpenLeads)
                   _buildDrawerTile(
                     icon: Icons.monetization_on_outlined,
-                    title: 'Leads (CRM)',
+                    title: 'Leads',
                     onTap: () {
                       Navigator.pop(context);
                       context.push('/leads');
                     },
                   ),
-                  if (RolePermissionService.instance.canAddLead)
-                  _buildDrawerTile(
-                    icon: Icons.person_add_outlined,
-                    title: 'Add Lead',
-                    onTap: () {
-                      Navigator.pop(context);
-                      context.push('/leads/add');
-                    },
-                  ),
-                ],
                 if (_moduleVisibility['customers'] != false && RolePermissionService.instance.canOpenCustomers)
                   _buildDrawerTile(
                     icon: Icons.person_pin_outlined,
@@ -895,25 +901,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 if (_moduleVisibility['sales'] != false && RolePermissionService.instance.canOpenSales)
                   _buildDrawerTile(
                     icon: Icons.attach_money_outlined,
-                    title: 'Sales',
+                    title: 'Sales & Invoices',
                     onTap: () {
                       Navigator.pop(context);
                       context.push('/sales');
-                    },
-                  ),
-                if (_taskManager)
-                  _buildDrawerTile(
-                    icon: Icons.assignment_turned_in_outlined,
-                    title: 'Tasks & Follow-ups',
-                    onTap: () {
-                      Navigator.pop(context);
-                      _openTasks();
                     },
                   ),
                 if (_showDispatch)
                   _buildDrawerTile(
                     icon: Icons.local_shipping_outlined,
                     title: 'Dispatch',
+                    badge: _dispatchPending,
                     onTap: () {
                       Navigator.pop(context);
                       _openDispatch();
@@ -928,6 +926,49 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context.push('/expenses');
                     },
                   ),
+                // web dashboard quick actions: Add Lead · Add PI · Add Invoice
+                if ((_moduleVisibility['leads'] != false && RolePermissionService.instance.canOpenLeads && RolePermissionService.instance.canAddLead) ||
+                    (_moduleVisibility['sales'] != false && RolePermissionService.instance.canOpenSales && RolePermissionService.instance.canAddSales)) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                    child: Divider(color: Color(0xFFEEEEEE), height: 1),
+                  ),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(28, 4, 16, 4),
+                    child: Text('QUICK ADD', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700, color: Color(0xFF9E9E9E), letterSpacing: 0.6)),
+                  ),
+                ],
+                if (_moduleVisibility['leads'] != false && RolePermissionService.instance.canOpenLeads && RolePermissionService.instance.canAddLead)
+                  _buildDrawerTile(
+                    icon: Icons.person_add_outlined,
+                    title: 'Add Lead',
+                    onTap: () {
+                      Navigator.pop(context);
+                      context.push('/leads/add');
+                    },
+                  ),
+                if (_moduleVisibility['sales'] != false && RolePermissionService.instance.canOpenSales && RolePermissionService.instance.canAddSales) ...[
+                  _buildDrawerTile(
+                    icon: Icons.request_quote_outlined,
+                    title: 'Add PI',
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => const AddProformaInvoiceScreen(isProforma: true)));
+                    },
+                  ),
+                  _buildDrawerTile(
+                    icon: Icons.receipt_outlined,
+                    title: 'Add Invoice',
+                    onTap: () {
+                      Navigator.pop(context);
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => const AddProformaInvoiceScreen(isProforma: false)));
+                    },
+                  ),
+                ],
+                const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                  child: Divider(color: Color(0xFFEEEEEE), height: 1),
+                ),
                 if (RolePermissionService.instance.isAdmin)
                 _buildDrawerTile(
                   icon: Icons.tune_outlined,
@@ -936,10 +977,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Navigator.pop(context);
                     _showCustomizeModulesBottomSheet();
                   },
-                ),
-                const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-                  child: Divider(color: Color(0xFFEEEEEE), height: 1),
                 ),
                 _buildDrawerTile(
                     icon: Icons.lock_reset_outlined,
@@ -967,7 +1004,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 color: Color(0xFFD32F2F),
               ),
               title: const Text(
-                'Log Out',
+                'Sign Out',
                 style: TextStyle(
                   color: Color(0xFFD32F2F),
                   fontWeight: FontWeight.w600,
@@ -991,6 +1028,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required String title,
     required VoidCallback onTap,
     bool isSelected = false,
+    int badge = 0,
   }) {
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
@@ -1013,6 +1051,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
             color: isSelected ? _kPrimaryBlue : const Color(0xFF212121),
           ),
         ),
+        // same count as the dashboard tile (tasks due / waiting for dispatch)
+        trailing: badge > 0
+            ? Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(color: const Color(0xFFE53935), borderRadius: BorderRadius.circular(10)),
+                child: Text(badge > 99 ? '99+' : '$badge',
+                    style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+              )
+            : null,
         onTap: onTap,
       ),
     );
@@ -1021,9 +1068,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Future<void> _showLogoutDialog(BuildContext context) async {
     final ok = await AppDialogs.confirm(
       context,
-      title: 'Log Out',
-      message: 'Log out of MY TEAMS on this phone?',
-      confirmText: 'Log Out',
+      title: 'Sign Out',
+      message: 'Sign out of MY TEAMS on this phone?',
+      confirmText: 'Sign Out',
       icon: Icons.logout_rounded,
       destructive: true,
     );
