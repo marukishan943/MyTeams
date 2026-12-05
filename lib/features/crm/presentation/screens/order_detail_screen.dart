@@ -13,6 +13,9 @@ import 'add_order_screen.dart';
 import 'add_invoice_screen.dart';
 import 'add_payment_screen.dart';
 import '../widgets/sales_doc_extras.dart';
+import '../widgets/bill_share.dart';
+import '../widgets/dispatch_panel.dart';
+import '../../data/services/dispatch_service.dart';
 import '../../../../core/services/role_permission_service.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -22,11 +25,15 @@ class OrderDetailScreen extends StatefulWidget {
   final LeadOrder order;
   final bool fromSales;
 
+  /// dispatch-only user (web "restricted"): may add the dispatch details, nothing else
+  final bool restricted;
+
   const OrderDetailScreen({
     super.key,
     required this.lead,
     required this.order,
     this.fromSales = false,
+    this.restricted = false,
   });
 
   @override
@@ -73,6 +80,123 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
 
   bool get _isProforma => _currentOrder.type == 'proforma_invoice';
   bool get _isInvoice => _currentOrder.type == 'invoice';
+  bool get _isCancelled => _currentOrder.status == OrderStatus.cancelled;
+
+  /// web: Edit only while the document is not cancelled or converted
+  bool get _canEditDoc => !widget.restricted && !_isCancelled && _currentOrder.status != OrderStatus.converted;
+
+  /// web "More actions" menu (Send to Dispatch, Self Dispatch Done, Cancel, Re-Open, Delete)
+  List<PopupMenuEntry<String>> _menuItems() {
+    if (widget.restricted) return const [];
+    PopupMenuItem<String> item(String v, IconData icon, String text, {Color color = const Color(0xFF1A237E)}) =>
+        PopupMenuItem(
+          value: v,
+          child: Row(children: [
+            Icon(icon, size: 20, color: color),
+            const SizedBox(width: 12),
+            Text(text, style: TextStyle(color: v == 'cancel' || v == 'delete' ? const Color(0xFFE11D48) : null)),
+          ]),
+        );
+    return [
+      if (_isInvoice && !_isCancelled && _currentOrder.dispatch == null) ...[
+        item('to_dispatch', Icons.local_shipping_outlined, 'Send to Dispatch'),
+        item('self_dispatch', Icons.inventory_2_outlined, 'Self Dispatch Done', color: const Color(0xFF059669)),
+      ],
+      // UpTeams: an invoice can be cancelled only while nothing is paid on it
+      if (!_isCancelled && (!_isInvoice || _currentOrder.paidAmount == 0))
+        item('cancel', Icons.block, 'Cancel', color: const Color(0xFFE11D48)),
+      if (_isProforma && _isCancelled) item('reopen', Icons.check, 'Re-Open'),
+      // UpTeams: a PI or Invoice can be deleted only after it is cancelled
+      if (RolePermissionService.instance.isAdmin && _isCancelled)
+        item('delete', Icons.delete_outline, 'Delete', color: const Color(0xFFE11D48)),
+    ];
+  }
+
+  Widget _moreMenu() => PopupMenuButton<String>(
+        icon: const Icon(Icons.more_vert, color: Colors.white),
+        tooltip: 'More actions',
+        onSelected: _onMenu,
+        itemBuilder: (_) => _menuItems(),
+      );
+
+  Future<void> _onMenu(String v) async {
+    switch (v) {
+      case 'to_dispatch':
+      case 'self_dispatch':
+        await _setDispatch(v == 'self_dispatch' ? 'self' : 'department');
+      case 'cancel':
+        await _cancelDoc();
+      case 'reopen':
+        await _reopenDoc();
+      case 'delete':
+        await _showDeleteDialog();
+    }
+  }
+
+  void _toast(String m, {bool error = false}) {
+    final s = ScaffoldMessenger.of(context);
+    s.hideCurrentSnackBar();
+    s.showSnackBar(SnackBar(
+      content: Text(m),
+      backgroundColor: error ? Colors.red : const Color(0xFF2E7D32),
+      behavior: SnackBarBehavior.floating,
+    ));
+  }
+
+  String get _docTitle => _isProforma ? 'Proforma Invoice' : (_isInvoice ? 'Invoice' : 'Order');
+
+  /// old invoice (made before dispatch tracking): send to dispatch / mark self dispatched (web handleSetDispatch)
+  Future<void> _setDispatch(String choice) async {
+    try {
+      final u = await DispatchService.setDispatch(_currentOrder, choice);
+      if (!mounted) return;
+      setState(() => _currentOrder = u);
+      _toast(choice == 'self' ? '${_currentOrder.docNumber} marked as self dispatched.' : '${_currentOrder.docNumber} sent to Dispatch.');
+    } catch (e) {
+      _toast('Could not update the dispatch status: $e', error: true);
+    }
+  }
+
+  /// web Cancel: the status becomes Cancelled (stock is recalculated by the database)
+  Future<void> _cancelDoc() async {
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Cancel $_docTitle',
+      message:
+          'Are you sure you want to cancel this ${_docTitle.toLowerCase()} ${_currentOrder.docNumber}? Its status will be updated to Cancelled.',
+      confirmText: 'Yes, Cancel',
+      cancelText: 'No, Keep Open',
+      icon: Icons.block,
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await _setStatus(OrderStatus.cancelled, 'Status updated to cancelled.');
+  }
+
+  Future<void> _reopenDoc() async {
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Re-Open',
+      message: 'Re-open Proforma Invoice ${_currentOrder.docNumber}?',
+      confirmText: 'Re-Open',
+      icon: Icons.check,
+    );
+    if (!ok || !mounted) return;
+    await _setStatus(OrderStatus.open, 'Proforma Invoice ${_currentOrder.docNumber} re-opened.');
+  }
+
+  Future<void> _setStatus(OrderStatus status, String done) async {
+    final bloc = context.read<LeadDetailBloc>();
+    try {
+      await Supabase.instance.client.from('lead_orders').update({'status': status.name}).eq('id', _currentOrder.id);
+      if (!mounted) return;
+      setState(() => _currentOrder = _currentOrder.copyWith(status: status));
+      bloc.add(LoadLeadDetail(widget.lead.id));
+      _toast(done);
+    } catch (e) {
+      _toast('Failed to update the status: $e', error: true);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -111,12 +235,15 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                   IconButton(
                     icon: const Icon(Icons.share, color: Colors.white),
                     tooltip: 'Share',
-                    onPressed: () {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(content: Text('Share coming soon')),
-                      );
-                    },
+                    onPressed: () => BillShare.openMenu(context, _currentOrder),
                   ),
+                  if (_canEditDoc)
+                    IconButton(
+                      icon: const Icon(Icons.edit_outlined, color: Colors.white),
+                      tooltip: 'Edit',
+                      onPressed: _navigateToEditOrder,
+                    ),
+                  if (_menuItems().isNotEmpty) _moreMenu(),
                 ],
               ),
               body: _buildOrderTab(currencyFormat),
@@ -141,27 +268,24 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                 ),
                 actions: _tabController.index == 0
                     ? [
-                        // Order / Invoice Tab Actions: Edit & Delete & Share
-                        IconButton(
-                          icon: const Icon(Icons.edit_outlined, color: Colors.white),
-                          onPressed: _navigateToEditOrder,
-                        ),
-                        IconButton(
-                          icon: const Icon(Icons.delete_outline, color: Colors.white),
-                          onPressed: _showDeleteDialog,
-                        ),
+                        // Invoice / Order tab (web): Share · Edit · More actions
                         IconButton(
                           icon: const Icon(Icons.share_outlined, color: Colors.white),
-                          onPressed: () {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Share coming soon')),
-                            );
-                          },
+                          tooltip: 'Share',
+                          onPressed: () => BillShare.openMenu(context, _currentOrder),
                         ),
+                        if (_canEditDoc)
+                          IconButton(
+                            icon: const Icon(Icons.edit_outlined, color: Colors.white),
+                            tooltip: 'Edit',
+                            onPressed: _navigateToEditOrder,
+                          ),
+                        if (_menuItems().isNotEmpty) _moreMenu(),
                       ]
                     : [
                         // Payments Tab Actions
-                        if (_selectedPaymentIndex != null &&
+                        if (!widget.restricted &&
+                            _selectedPaymentIndex != null &&
                             _selectedPaymentIndex! < _currentOrder.payments.length) ...[
                           // Edit Selected Payment
                           IconButton(
@@ -216,7 +340,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                 animation: _tabController,
                 builder: (context, _) {
                   if (_tabController.index == 1) {
-                    if (_currentOrder.payments.isNotEmpty || _currentOrder.isPaid) {
+                    if (widget.restricted || _isCancelled || _currentOrder.payments.isNotEmpty || _currentOrder.isPaid) {
                       return const SizedBox.shrink();
                     }
                     return FloatingActionButton(
@@ -400,6 +524,13 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
               ],
             ),
           ),
+
+          // Dispatch (invoices): waiting / done / courier details to the customer
+          if (_isInvoice)
+            DispatchPanel(
+              order: _currentOrder,
+              onChanged: (u) => setState(() => _currentOrder = u),
+            ),
 
           // Items Header
           const Padding(
@@ -775,14 +906,23 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
     final ok = await AppDialogs.confirm(
       context,
       title: 'Delete $itemTypeTitle',
-      message: 'Delete $itemTypeTitle ${_currentOrder.docNumber}? This cannot be undone.',
+      message: 'Delete $itemTypeTitle ${_currentOrder.docNumber} permanently? This cannot be undone.',
       confirmText: 'Delete',
       icon: Icons.delete_outline_rounded,
       destructive: true,
     );
     if (!ok || !mounted) return;
-    bloc.add(DeleteOrderEvent(_currentOrder.id, widget.lead.id));
-    Navigator.pop(context); // return to sales tab
+    // wait for the delete, so the list the user returns to no longer shows it
+    final nav = Navigator.of(context);
+    try {
+      await Supabase.instance.client.from('lead_orders').delete().eq('id', _currentOrder.id);
+    } catch (e) {
+      _toast('Could not delete sales document: $e', error: true);
+      return;
+    }
+    bloc.add(LoadLeadDetail(widget.lead.id));
+    _toast('Sales document deleted.');
+    nav.pop(); // return to the list
   }
 
   void _navigateToAddPayment() async {
@@ -857,12 +997,18 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
       content = 'Are you sure you want to convert this document?';
     }
 
-    // web: converting a Proforma Invoice asks how the new invoice is dispatched
+    // web: converting a Proforma Invoice asks how the new invoice is dispatched (and from which warehouse)
     String? dispatchChoice;
+    String warehouseId = '';
     final bool confirm;
     if (toInvoice) {
-      dispatchChoice = await SalesDocs.askConvertToInvoice(context);
-      confirm = dispatchChoice != null;
+      final settings0 = await SalesDocSettings.load();
+      final warehouses = settings0.multiWarehouse ? await SalesDocs.warehouses() : const <SalesWarehouse>[];
+      if (!mounted) return;
+      final r = await SalesDocs.askConvertToInvoice(context, warehouses: warehouses);
+      dispatchChoice = r?.dispatch;
+      warehouseId = r?.warehouseId ?? '';
+      confirm = r != null;
     } else {
       confirm = await AppDialogs.confirm(
         context,
@@ -892,6 +1038,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
         payments: const [],
         createdAt: now,
         dispatch: toInvoice ? SalesDocs.newDispatch(dispatchChoice ?? 'department', by) : null,
+        warehouseId: toInvoice && warehouseId.isNotEmpty ? warehouseId : null,
         clearDispatch: !toInvoice,
         createdByName: by,
       );
@@ -908,7 +1055,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
   }
 
   Widget? _buildConvertFab() {
-    if (_currentOrder.status == OrderStatus.converted) return null;
+    if (widget.restricted || _isCancelled || _currentOrder.status == OrderStatus.converted) return null;
 
     if (_isProforma) {
       return _ConvertFab(

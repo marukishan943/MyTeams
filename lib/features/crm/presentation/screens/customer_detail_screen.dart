@@ -15,6 +15,12 @@ import '../bloc/customer_event.dart';
 import '../bloc/customer_detail_bloc.dart';
 import '../bloc/customer_detail_event.dart';
 import '../bloc/customer_detail_state.dart';
+import '../../../tasks/crm_task_service.dart';
+import '../../../tasks/related_tasks_view.dart';
+import '../../../tasks/task_form_screen.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import '../widgets/customer_sales_view.dart';
+import 'add_proforma_invoice_screen.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -64,6 +70,125 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
     _noteFocusNode.dispose();
     _notesScrollController.dispose();
     super.dispose();
+  }
+
+  /// bumps to reload the Tasks tab
+  int _tasksVersion = 0;
+
+  /// bumps to reload the Sales tab
+  int _salesVersion = 0;
+
+  /// web customer → Sales → Add: Add Proforma Invoice / Add Invoice for this customer
+  Future<void> _addSalesDoc(Customer customer) async {
+    final type = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(16))),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 16),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Text('Add', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            ListTile(
+              leading: const Icon(Icons.description_outlined, color: _kPrimaryBlue),
+              title: const Text('Add Proforma Invoice'),
+              onTap: () => Navigator.pop(ctx, 'proforma_invoice'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.receipt_long_outlined, color: _kPrimaryBlue),
+              title: const Text('Add Invoice'),
+              onTap: () => Navigator.pop(ctx, 'invoice'),
+            ),
+          ]),
+        ),
+      ),
+    );
+    if (type == null || !mounted) return;
+    final saved = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AddProformaInvoiceScreen(
+          isProforma: type == 'proforma_invoice',
+          initialCustomer: ProformaCustomer(
+            id: customer.id,
+            customerNumber: customer.customerNumber,
+            staffName: customer.staffName,
+            name: customer.name,
+            company: customer.company,
+            phone: customer.phone,
+            email: customer.email,
+            territory: customer.territory,
+            city: customer.city,
+          ),
+        ),
+      ),
+    );
+    if (saved == true && mounted) setState(() => _salesVersion++);
+  }
+
+  /// web "Mark Inactive / Mark Active" (with the same history note as the web)
+  Future<void> _toggleStatus(Customer customer) async {
+    final next = customer.status == 'Active' ? 'Inactive' : 'Active';
+    final ok = await AppDialogs.confirm(
+      context,
+      title: 'Mark $next',
+      message: 'Mark ${customer.name} as $next?',
+      confirmText: 'Mark $next',
+      icon: next == 'Active' ? Icons.check_circle_outline : Icons.cancel_outlined,
+      destructive: next == 'Inactive',
+    );
+    if (!ok || !mounted) return;
+    final detailBloc = context.read<CustomerDetailBloc>();
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final db = Supabase.instance.client;
+      await db
+          .from('customers')
+          .update({'status': next, 'updated_at': DateTime.now().toUtc().toIso8601String()})
+          .eq('id', customer.id);
+      try {
+        await db.from('customer_notes').insert({
+          'customer_id': customer.id,
+          'content': 'Status changed: ${customer.status} > $next',
+          'is_system': true,
+          'staff_name': RolePermissionService.instance.userName,
+          'created_at': DateTime.now().toUtc().toIso8601String(),
+        });
+      } catch (_) {}
+      detailBloc.add(RefreshCustomerDetail(customer.id));
+      sl<CustomerBloc>().add(const RefreshCustomers());
+      messenger.showSnackBar(SnackBar(
+        content: Text('Customer marked as $next.'),
+        backgroundColor: const Color(0xFF2E7D32),
+        behavior: SnackBarBehavior.floating,
+      ));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(
+        content: const Text('Failed to update customer status.'),
+        backgroundColor: Colors.red.shade700,
+        behavior: SnackBarBehavior.floating,
+      ));
+    }
+  }
+
+  Future<void> _addTask(Customer customer) async {
+    final created = await Navigator.push<CrmTask>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TaskFormScreen(
+          relation: TaskRelated(
+            kind: 'Customer',
+            id: customer.id,
+            name: customer.name,
+            company: customer.company,
+            phone: customer.phone,
+            number: customer.customerNumber,
+            staffName: customer.staffName,
+          ),
+        ),
+      ),
+    );
+    if (created != null && mounted) setState(() => _tasksVersion++);
   }
 
   bool _isSameDay(DateTime a, DateTime b) {
@@ -194,12 +319,31 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                           detailBloc.add(RefreshCustomerDetail(customer.id));
                         },
                       ),
-                    if (RolePermissionService.instance.canDeleteCustomer)
+                    // UpTeams / web: a customer must be marked Inactive before it can be deleted
+                    if (RolePermissionService.instance.canDeleteCustomer && customer.status == 'Inactive')
                       IconButton(
                         icon: const Icon(Icons.delete_outline, color: Colors.white),
                         tooltip: 'Delete',
                         onPressed: () => _showDeleteDialog(customer),
                       ),
+                    PopupMenuButton<String>(
+                      icon: const Icon(Icons.more_vert, color: Colors.white),
+                      tooltip: 'More actions',
+                      onSelected: (v) {
+                        if (v == 'status') _toggleStatus(customer);
+                      },
+                      itemBuilder: (_) => [
+                        PopupMenuItem(
+                          value: 'status',
+                          child: Row(children: [
+                            Icon(customer.status == 'Active' ? Icons.cancel_outlined : Icons.check_circle_outline,
+                                color: customer.status == 'Active' ? Colors.black54 : const Color(0xFF059669)),
+                            const SizedBox(width: 12),
+                            Text('Mark ${customer.status == 'Active' ? 'Inactive' : 'Active'}'),
+                          ]),
+                        ),
+                      ],
+                    ),
                   ]
                 : [
                     IconButton(
@@ -234,10 +378,25 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
               _buildContactTab(customer),
               _buildNotesTab(context, customer, notes),
               _buildPlaceholderTab('No visits recorded yet'),
-              _buildPlaceholderTab('No tasks assigned yet'),
-              _buildPlaceholderTab('No sales orders found'),
+              RelatedTasksView(customerId: customer.id, refreshKey: _tasksVersion),
+              CustomerSalesView(customerId: customer.id, refreshKey: _salesVersion),
             ],
           ),
+          // Tasks tab: add a task / follow-up for this customer (same crm_tasks as the web)
+          floatingActionButton: _tabController.index == 3
+              ? FloatingActionButton(
+                  backgroundColor: const Color(0xFF3949AB),
+                  onPressed: () => _addTask(customer),
+                  child: const Icon(Icons.add, color: Colors.white),
+                )
+              : _tabController.index == 4 && RolePermissionService.instance.canAddSales
+                  ? FloatingActionButton(
+                      heroTag: 'customer_add_sales',
+                      backgroundColor: const Color(0xFF3949AB),
+                      onPressed: () => _addSalesDoc(customer),
+                      child: const Icon(Icons.add, color: Colors.white),
+                    )
+                  : null,
         );
       },
     );
@@ -318,6 +477,23 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
                           color: categoryTextColor,
+                        ),
+                      ),
+                    ),
+                    // web: Active / Inactive badge
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: customer.status == 'Inactive' ? const Color(0xFFFFF1F2) : const Color(0xFFECFDF5),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(
+                        customer.status == 'Inactive' ? 'Inactive' : 'Active',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: customer.status == 'Inactive' ? const Color(0xFFBE123C) : const Color(0xFF047857),
                         ),
                       ),
                     ),

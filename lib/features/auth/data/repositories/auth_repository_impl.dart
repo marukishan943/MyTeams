@@ -51,9 +51,35 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<String?> verifyAccess() async {
+    // a saved sign-in that has expired must be renewed first; if the server refuses it (signed out elsewhere,
+    // password changed, removed), the person has to sign in again instead of seeing empty screens
+    final session = _supabaseClient.auth.currentSession;
+    if (session == null) throw Exception(_sessionExpired);
+    if (session.isExpired) {
+      try {
+        await _supabaseClient.auth.refreshSession();
+      } on supabase.AuthException catch (e) {
+        debugPrint('session refresh refused: ${e.message}');
+        await _dropSession();
+        throw Exception(_sessionExpired);
+      } catch (e) {
+        // offline: keep the saved sign-in; the check below decides
+        debugPrint('session refresh failed: $e');
+      }
+    }
     dynamic data;
     try {
       data = await _supabaseClient.rpc('my_account');
+    } on supabase.PostgrestException catch (e) {
+      // the server does not accept the sign-in (not signed in / token rejected)
+      final rejected = e.code == '42501' || e.code == 'PGRST301' || e.code == 'PGRST302' ||
+          (e.message.toLowerCase().contains('jwt'));
+      if (rejected) {
+        await _dropSession();
+        throw Exception(_sessionExpired);
+      }
+      debugPrint('my_account check failed: $e');
+      return null;
     } catch (e) {
       // could not ask (offline / server busy): don't lock the user out; the database still protects the data
       debugPrint('my_account check failed: $e');
@@ -72,6 +98,15 @@ class AuthRepositoryImpl implements AuthRepository {
       throw Exception(message);
     }
     return company['name']?.toString();
+  }
+
+  static const _sessionExpired = 'Your session has expired. Please sign in again.';
+
+  /// forget the saved sign-in on this device only (the server has already refused it)
+  Future<void> _dropSession() async {
+    try {
+      await _supabaseClient.auth.signOut(scope: supabase.SignOutScope.local);
+    } catch (_) {}
   }
 
   @override

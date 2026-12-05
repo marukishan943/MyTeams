@@ -9,6 +9,8 @@ import '../../../../core/di/injection_container.dart';
 import '../../../auth/domain/repositories/auth_repository.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../auth/presentation/bloc/auth_event.dart';
+import '../../../tasks/crm_task_service.dart';
+import '../../data/services/dispatch_service.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -35,9 +37,87 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _fetchModuleVisibility();
   }
 
+  /// company has Tasks & Follow-ups on (web flag task_manager)
+  bool _taskManager = false;
+  /// pending tasks due by the end of today (overdue + today), shown on the Tasks tile
+  int _tasksDue = 0;
+
+  Future<void> _loadTasks() async {
+    try {
+      final s = await CrmTaskService.settings(force: true);
+      var due = 0;
+      if (s.taskManager) {
+        final now = DateTime.now();
+        final endOfToday = DateTime(now.year, now.month, now.day + 1).toUtc().toIso8601String();
+        var q = Supabase.instance.client.from('crm_tasks').select('id').eq('status', 'pending').lt('due_at', endOfToday);
+        // Admin / Manager: everyone they can see (web sidebar badge); Staff: their own
+        if (!CrmTaskService.canAssign) q = q.eq('assigned_to', RolePermissionService.instance.userName);
+        final rows = await q as List<dynamic>;
+        due = rows.length;
+      }
+      if (mounted) {
+        setState(() {
+          _taskManager = s.taskManager;
+          _tasksDue = due;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openTasks() async {
+    await context.push('/tasks');
+    _loadTasks();
+  }
+
+  /// Dispatch tile (web Dispatch box): the dispatch department, Admin, and anyone with invoices in the dispatch flow
+  bool _showDispatch = false;
+  /// invoices waiting for dispatch, shown on the tile
+  int _dispatchPending = 0;
+
+  Future<void> _loadDispatch() async {
+    try {
+      final db = Supabase.instance.client;
+      var pending = 0;
+      var any = DispatchService.canAct;
+      if (DispatchService.roleCanDispatch) {
+        final q = await db.rpc('dispatch_queue');
+        if (q is Map) {
+          pending = (q['orders'] as List? ?? const [])
+              .where((o) => o is Map && o['dispatch'] is Map && (o['dispatch'] as Map)['status'] == 'pending')
+              .length;
+        }
+      } else {
+        final rows = await db
+            .from('lead_orders')
+            .select('id')
+            .eq('type', 'invoice')
+            .neq('status', 'cancelled')
+            .eq('dispatch->>status', 'pending') as List<dynamic>;
+        pending = rows.length;
+        if (!any) {
+          final one = await db.from('lead_orders').select('id').eq('type', 'invoice').not('dispatch', 'is', null).limit(1) as List<dynamic>;
+          any = one.isNotEmpty;
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _showDispatch = any || pending > 0;
+          _dispatchPending = pending;
+        });
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _openDispatch() async {
+    await context.push('/dispatch');
+    _loadDispatch();
+  }
+
   Future<void> _fetchModuleVisibility() async {
     // Sync current role permissions
     await RolePermissionService.instance.syncPermissions();
+    _loadTasks();
+    _loadDispatch();
 
     // 1. Try company_settings table
     try {
@@ -487,6 +567,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
         _DashboardItem(icon: Icons.person_pin_outlined, label: 'Customers', onTap: () => context.push('/customers')),
       if (_moduleVisibility['sales'] != false && perms.canOpenSales)
         _DashboardItem(icon: Icons.attach_money_outlined, label: 'Sales', onTap: () => context.push('/sales')),
+      if (_taskManager)
+        _DashboardItem(icon: Icons.assignment_turned_in_outlined, label: 'Tasks', onTap: _openTasks, badge: _tasksDue),
+      if (_showDispatch)
+        _DashboardItem(icon: Icons.local_shipping_outlined, label: 'Dispatch', onTap: _openDispatch, badge: _dispatchPending),
     ];
   }
 
@@ -670,10 +754,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   color: const Color(0xFFE8EAF6),
                   borderRadius: BorderRadius.circular(16),
                 ),
-                child: Icon(
-                  item.icon,
-                  color: _kPrimaryBlue,
-                  size: iconSize,
+                child: Badge(
+                  isLabelVisible: item.badge > 0,
+                  label: Text('${item.badge}'),
+                  offset: const Offset(10, -10),
+                  child: Icon(
+                    item.icon,
+                    color: _kPrimaryBlue,
+                    size: iconSize,
+                  ),
                 ),
               ),
               const SizedBox(height: 8),
@@ -812,6 +901,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       context.push('/sales');
                     },
                   ),
+                if (_taskManager)
+                  _buildDrawerTile(
+                    icon: Icons.assignment_turned_in_outlined,
+                    title: 'Tasks & Follow-ups',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openTasks();
+                    },
+                  ),
+                if (_showDispatch)
+                  _buildDrawerTile(
+                    icon: Icons.local_shipping_outlined,
+                    title: 'Dispatch',
+                    onTap: () {
+                      Navigator.pop(context);
+                      _openDispatch();
+                    },
+                  ),
                 if (_moduleVisibility['expenses'] != false && RolePermissionService.instance.canViewModule('expenses'))
                   _buildDrawerTile(
                     icon: Icons.receipt_long_outlined,
@@ -930,10 +1037,13 @@ class _DashboardItem {
   final IconData icon;
   final String label;
   final VoidCallback onTap;
+  /// small red count on the icon (0 = none)
+  final int badge;
 
   _DashboardItem({
     required this.icon,
     required this.label,
     required this.onTap,
+    this.badge = 0,
   });
 }

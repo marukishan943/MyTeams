@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 import 'core/config/supabase_config.dart';
 import 'core/di/injection_container.dart';
 import 'core/router/app_router.dart';
 import 'core/services/supabase_keep_alive_service.dart';
 import 'features/auth/presentation/bloc/auth_bloc.dart';
+import 'features/auth/presentation/bloc/auth_state.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
@@ -31,11 +32,19 @@ class MyTeamsApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return BlocProvider<AuthBloc>(
       create: (context) => sl<AuthBloc>(),
-      child: MaterialApp.router(
-        title: 'MY TEAMS',
-        debugShowCheckedModeBanner: false,
-        theme: AppTheme.lightTheme,
-        routerConfig: appRouter,
+      child: BlocListener<AuthBloc, AuthState>(
+        listenWhen: (prev, next) => next is Unauthenticated,
+        listener: (context, state) {
+          const open = ['/', '/login', '/forgot-password', '/otp', '/reset-password', '/success'];
+          final path = appRouter.routerDelegate.currentConfiguration.uri.path;
+          if (!open.contains(path)) appRouter.go('/login');
+        },
+        child: MaterialApp.router(
+          title: 'MY TEAMS',
+          debugShowCheckedModeBanner: false,
+          theme: AppTheme.lightTheme,
+          routerConfig: appRouter,
+        ),
       ),
     );
   }

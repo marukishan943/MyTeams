@@ -3,14 +3,9 @@ import 'package:flutter/material.dart';
 import '../../../../core/services/inventory_service.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
-import '../../data/models/lead_model.dart';
 import '../../domain/entities/lead_order.dart';
-import '../bloc/lead_detail_bloc.dart';
-import '../bloc/lead_detail_event.dart';
 import '../bloc/sales_bloc.dart';
-import '../../../../core/di/injection_container.dart';
-import 'order_detail_screen.dart';
+import 'sales_doc_opener.dart';
 import 'add_proforma_invoice_screen.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -52,84 +47,7 @@ class _SalesScreenState extends State<SalesScreen>
   static String _partyName(LeadOrder o, Map<String, String> names) =>
       names[o.leadId] ?? names[o.customerId] ?? (o.referenceName.isNotEmpty ? o.referenceName : 'Unknown');
 
-  Future<void> _navigateToDetail(BuildContext context, LeadOrder order) async {
-    // Show a brief loading indicator
-    if (!context.mounted) return;
-    final messenger = ScaffoldMessenger.of(context);
-    try {
-      final client = Supabase.instance.client;
-      Map<String, dynamic>? leadMap;
-
-      if (order.leadId.isNotEmpty) {
-        try {
-          leadMap = await client.from('leads').select().eq('id', order.leadId).maybeSingle();
-        } catch (_) {}
-      }
-
-      if (leadMap == null && order.customerId.isNotEmpty) {
-        try {
-          final c = await client.from('customers').select().eq('id', order.customerId).maybeSingle();
-          if (c != null) {
-            leadMap = {
-              'id': c['id'],
-              'name': c['name'] ?? 'Customer',
-              'company': c['company'] ?? '',
-              'phone': c['phone'] ?? '',
-              'email': c['email'] ?? '',
-              'staff_name': c['staff_name'] ?? order.staffName,
-              'city': c['city'] ?? '',
-              'territory': c['territory'] ?? '',
-              'stage': 'customer',
-              'status': 'active',
-            };
-          }
-        } catch (_) {}
-      }
-
-      leadMap ??= {
-        'id': order.leadId.isNotEmpty ? order.leadId : order.customerId,
-        'name': order.referenceName.isNotEmpty ? order.referenceName : 'Customer',
-        'company': '',
-        'phone': '',
-        'email': '',
-        'staff_name': order.staffName,
-        'city': '',
-        'territory': '',
-        'stage': 'customer',
-        'status': 'active',
-      };
-
-      if (!context.mounted) return;
-
-      final lead = LeadModel.fromJson(leadMap);
-      final bloc = sl<LeadDetailBloc>();
-      bloc.add(LoadLeadDetail(lead.id));
-
-      await Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => BlocProvider.value(
-            value: bloc,
-            child: OrderDetailScreen(
-              lead: lead,
-              order: order,
-              fromSales: true,
-            ),
-          ),
-        ),
-      );
-    } catch (e) {
-      if (context.mounted) {
-        messenger.showSnackBar(
-          SnackBar(
-            content: Text('Could not open detail: $e'),
-            backgroundColor: Colors.red,
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-      }
-    }
-  }
+  Future<void> _navigateToDetail(BuildContext context, LeadOrder order) => openSalesDocument(context, order);
 
   void _showFilterDialog(List<String> staffList) {
     showDialog(

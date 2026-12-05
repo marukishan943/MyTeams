@@ -2,6 +2,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'crm_lists_service.dart';
 import 'lead_stages_service.dart';
 import 'role_permission_service.dart';
+import '../../features/tasks/crm_task_service.dart';
 
 /// "Convert to Customer" exactly like the web portal:
 /// reuse the customer the lead is already linked to, otherwise create the customer from the lead's details
@@ -78,6 +79,13 @@ class LeadConversionService {
       'updated_by_name': me,
       'updated_at': DateTime.now().toUtc().toIso8601String(),
     }).eq('id', leadId);
+
+    // automatic follow-ups: the converted stage may start its own cycle (web runLeadFollowups)
+    if (oldStage != converted) {
+      final staff = (lead['staff_name'] ?? '').toString();
+      await FollowupEngine.afterLeadSaved(
+          leadId: leadId, stage: converted, staffName: staff, previousStage: oldStage, previousStaff: staff);
+    }
 
     // history note like the other stage changes
     if (oldStage != converted) {

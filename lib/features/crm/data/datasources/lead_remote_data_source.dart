@@ -1,6 +1,7 @@
 import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../../../core/services/role_permission_service.dart';
 import '../../../../core/services/lead_stages_service.dart';
+import '../../../tasks/crm_task_service.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead_enums.dart';
 import '../../domain/entities/lead_stats.dart';
@@ -118,7 +119,11 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
         .insert(json)
         .select()
         .single();
-    return LeadModel.fromJson(response);
+    final created = LeadModel.fromJson(response);
+    // automatic follow-ups (web runLeadFollowups): the new lead's stage may start a cycle
+    await FollowupEngine.afterLeadSaved(
+        leadId: created.id, stage: created.stageCode, staffName: created.staffName, isNew: true);
+    return created;
   }
 
   @override
@@ -128,13 +133,28 @@ class LeadRemoteDataSourceImpl implements LeadRemoteDataSource {
     json['is_closed'] = LeadStagesService.instance.isClosed(lead.stageCode);
     // never change the lead's number from an edit
     json.remove('lead_number');
+    // stage / sales executive before the edit: a change moves the automatic follow-ups
+    Map<String, dynamic>? before;
+    try {
+      before = await supabaseClient.from('leads').select('stage, staff_name').eq('id', lead.id).maybeSingle();
+    } catch (_) {}
     final response = await supabaseClient
         .from('leads')
         .update(json)
         .eq('id', lead.id)
         .select()
         .single();
-    return LeadModel.fromJson(response);
+    final updated = LeadModel.fromJson(response);
+    if (before != null) {
+      await FollowupEngine.afterLeadSaved(
+        leadId: updated.id,
+        stage: updated.stageCode,
+        staffName: updated.staffName,
+        previousStage: (before['stage'] ?? '').toString(),
+        previousStaff: (before['staff_name'] ?? '').toString(),
+      );
+    }
+    return updated;
   }
 
   @override

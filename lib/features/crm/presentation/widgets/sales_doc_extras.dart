@@ -147,11 +147,18 @@ class SalesDocs {
         : {'status': 'pending', 'mode': 'department', 'sent_by': by, 'sent_at': at};
   }
 
-  /// Convert dialog for a Proforma Invoice: asks how the new invoice is dispatched (same choice as the web).
-  /// Returns 'department' / 'self', or null when cancelled.
-  static Future<String?> askConvertToInvoice(BuildContext context) {
+  /// Convert dialog for a Proforma Invoice: asks how the new invoice is dispatched and, for companies with
+  /// several warehouses, which warehouse it goes from (same as the web). Null when cancelled.
+  static Future<({String dispatch, String warehouseId})?> askConvertToInvoice(
+    BuildContext context, {
+    List<SalesWarehouse>? warehouses,
+  }) {
     var choice = 'department';
-    return showDialog<String>(
+    final active = (warehouses ?? const <SalesWarehouse>[]).where((w) => w.isActive).toList();
+    var warehouseId = active.isEmpty
+        ? ''
+        : active.firstWhere((w) => w.isDefault, orElse: () => active.first).id;
+    return showDialog<({String dispatch, String warehouseId})>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setLocal) => Dialog(
@@ -177,6 +184,14 @@ class SalesDocs {
                   ),
                   const SizedBox(height: 18),
                   DispatchChoiceField(value: choice, onChanged: (v) => setLocal(() => choice = v)),
+                  if (active.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    WarehouseField(
+                      warehouses: active,
+                      value: warehouseId,
+                      onChanged: (v) => setLocal(() => warehouseId = v),
+                    ),
+                  ],
                   const SizedBox(height: 22),
                   Row(
                     children: [
@@ -195,7 +210,7 @@ class SalesDocs {
                       const SizedBox(width: 12),
                       Expanded(
                         child: ElevatedButton(
-                          onPressed: () => Navigator.of(ctx).pop(choice),
+                          onPressed: () => Navigator.of(ctx).pop((dispatch: choice, warehouseId: warehouseId)),
                           style: ElevatedButton.styleFrom(
                             backgroundColor: AppColors.primary,
                             foregroundColor: Colors.white,

@@ -12,7 +12,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../../domain/entities/lead.dart';
 import '../../domain/entities/lead_note.dart';
 import '../../domain/entities/lead_visit.dart';
-import '../../domain/entities/lead_task.dart';
 import '../../domain/entities/lead_order.dart';
 import '../../domain/utils/lead_audit_helper.dart';
 import '../../domain/utils/whatsapp_template_helper.dart';
@@ -21,8 +20,9 @@ import '../bloc/lead_detail_event.dart';
 import '../bloc/lead_detail_state.dart';
 import 'add_visit_screen.dart';
 import 'visit_detail_screen.dart';
-import 'add_task_screen.dart';
-import 'task_detail_screen.dart';
+import '../../../tasks/crm_task_service.dart';
+import '../../../tasks/related_tasks_view.dart';
+import '../../../tasks/task_form_screen.dart';
 import 'add_lead_screen.dart';
 import 'add_order_screen.dart';
 import 'add_invoice_screen.dart';
@@ -46,6 +46,8 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
   final FocusNode _noteFocusNode = FocusNode();
   final ScrollController _notesScrollController = ScrollController();
   bool _salesFabExpanded = false;
+  /// bumps to reload the Tasks tab
+  int _tasksVersion = 0;
 
   @override
   void initState() {
@@ -1235,160 +1237,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
   }
 
   // ── TAB 4: Tasks ─────────────────────────────────────────────────
+  // the lead's tasks & follow-ups: the same crm_tasks list the web shows (Follow-ups tab)
   Widget _buildTasksTab(BuildContext context, LeadDetailLoaded state) {
-    final tasks = state.tasks.where((t) => t.parentId == null).toList();
-    if (tasks.isEmpty) {
-      return const Center(
-        child: Text(
-          'No tasks yet.\nTap + to add a task.',
-          textAlign: TextAlign.center,
-          style: TextStyle(color: Colors.grey, fontSize: 15),
-        ),
-      );
-    }
-    return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      itemCount: tasks.length,
-      itemBuilder: (context, index) {
-        final task = tasks[index];
-        final showHeader = index == 0 ||
-            !_isSameDay(
-              tasks[index - 1].createdAt,
-              task.createdAt,
-            );
-        return Column(
-          children: [
-            if (showHeader) _buildActivityDateHeader(task.startDate),
-            _buildTaskCard(context, state, task),
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _buildTaskCard(BuildContext context, LeadDetailLoaded state, LeadTask task) {
-    return GestureDetector(
-      onTap: () {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (_) => BlocProvider.value(
-              value: context.read<LeadDetailBloc>(),
-              child: TaskDetailScreen(
-                lead: state.lead,
-                task: task,
-              ),
-            ),
-          ),
-        );
-      },
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-        padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.04),
-            blurRadius: 6,
-            offset: const Offset(0, 2),
-          ),
-        ],
-      ),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Time block
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE8EAF6),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Text(
-              DateFormat('hh:mm\na').format(task.startTime).toUpperCase(),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: _kPrimaryBlue,
-              ),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2.5),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF1F5F9),
-                    borderRadius: BorderRadius.circular(4),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.badge_outlined, size: 12, color: Color(0xFF64748B)),
-                      const SizedBox(width: 4),
-                      Text(
-                        task.staffName.isNotEmpty ? task.staffName : 'No Reference',
-                        style: const TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: Color(0xFF475569),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                if (task.subject.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    task.subject,
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          Column(
-            children: [
-              // Type badge
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(
-                  border: Border.all(color: const Color(0xFF616161)),
-                  borderRadius: BorderRadius.circular(6),
-                ),
-                child: Text(
-                  task.type.displayName,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFF212121),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              // Priority indicator
-              Icon(
-                Icons.error_outline,
-                color: task.priority > 0 ? Colors.red : _kPrimaryBlue,
-                size: 22,
-              ),
-            ],
-          ),
-        ],
-      ),
-      ),
-    );
+    return RelatedTasksView(leadId: state.lead.id, refreshKey: _tasksVersion);
   }
 
   // ── TAB 5: Sales ─────────────────────────────────────────────────
@@ -1802,16 +1653,24 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
   }
 
   void _navigateToAddTask(BuildContext context, Lead lead) async {
-    final bloc = context.read<LeadDetailBloc>();
-    final result = await Navigator.push<LeadTask>(
+    final result = await Navigator.push<CrmTask>(
       context,
       MaterialPageRoute(
-        builder: (_) => AddTaskScreen(lead: lead),
+        builder: (_) => TaskFormScreen(
+          relation: TaskRelated(
+            kind: 'Lead',
+            id: lead.id,
+            name: lead.name,
+            company: lead.company,
+            phone: lead.phone,
+            number: lead.leadNumber,
+            staffName: lead.staffName,
+            stage: lead.stageCode,
+          ),
+        ),
       ),
     );
-    if (result != null && mounted) {
-      bloc.add(AddTaskEvent(result));
-    }
+    if (result != null && mounted) setState(() => _tasksVersion++);
   }
 
   void _navigateToAddOrder(BuildContext context, Lead lead) async {

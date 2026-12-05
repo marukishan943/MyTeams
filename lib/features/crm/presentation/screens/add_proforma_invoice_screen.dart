@@ -45,7 +45,10 @@ class ProformaCustomer {
 
 class AddProformaInvoiceScreen extends StatefulWidget {
   final bool isProforma;
-  const AddProformaInvoiceScreen({super.key, this.isProforma = true});
+
+  /// opened from a customer's page (web customer → Sales → Add): that customer is already chosen
+  final ProformaCustomer? initialCustomer;
+  const AddProformaInvoiceScreen({super.key, this.isProforma = true, this.initialCustomer});
 
   @override
   State<AddProformaInvoiceScreen> createState() =>
@@ -90,6 +93,11 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
     super.initState();
     _selectedDate = DateTime.now();
     _selectedStaff = '';
+    if (widget.initialCustomer != null) {
+      _partyType = 'Customer';
+      _selectedCustomer = widget.initialCustomer;
+      _selectedStaff = widget.initialCustomer!.staffName;
+    }
     _loadStaff();
     initSalesExtras(widget.isProforma ? 'proforma_invoice' : 'invoice');
     _loadParties();
@@ -721,8 +729,11 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
       final orderNumber = saved.docNumber;
 
       if (mounted) {
-        // Refresh Sales BLoC so the new Proforma Invoice is instantly displayed
-        context.read<SalesBloc>().add(RefreshSales());
+        // Refresh the Sales list so the new document shows at once (only there when opened from Sales:
+        // from a customer's page there is no Sales list, and the document is already saved)
+        try {
+          context.read<SalesBloc>().add(RefreshSales());
+        } catch (_) {}
 
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
