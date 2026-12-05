@@ -163,6 +163,9 @@ class _AddExpensePaymentScreenState extends State<AddExpensePaymentScreen> {
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
+          borderRadius: BorderRadius.circular(12),
+          dropdownColor: Colors.white,
+          menuMaxHeight: 380,
           value: items.contains(value) ? value : null,
           hint: const Text('Please Select'),
           isExpanded: true,

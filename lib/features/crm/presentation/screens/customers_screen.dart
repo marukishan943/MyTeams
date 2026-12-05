@@ -1,9 +1,10 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/filter_sheet.dart';
 import '../../../../core/services/crm_lists_service.dart';
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import 'package:intl/intl.dart';
 import '../../domain/entities/customer.dart';
 import '../bloc/customer_bloc.dart';
 import '../bloc/customer_event.dart';
@@ -21,6 +22,8 @@ class CustomersScreen extends StatefulWidget {
 
 class _CustomersScreenState extends State<CustomersScreen> {
   final TextEditingController _searchController = TextEditingController();
+  /// the + button hides while scrolling down the list
+  final _fab = FabScrollController();
 
   @override
   void initState() {
@@ -31,6 +34,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _fab.dispose();
     super.dispose();
   }
 
@@ -57,299 +61,64 @@ class _CustomersScreenState extends State<CustomersScreen> {
     final staffList = uniqueStaff.toList();
 
 
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        String tempStaff = currentStaff;
-        String tempCategory = currentCategory;
-        String tempStatus = currentStatus;
-        DateTime? tempStart = currentStartDate;
-        DateTime? tempEnd = currentEndDate;
-
-        return StatefulBuilder(
-          builder: (dialogCtx, setDialogState) {
-            return Dialog(
-              backgroundColor: Colors.transparent,
-              insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Stack(
-                clipBehavior: Clip.none,
-                alignment: Alignment.topRight,
-                children: [
-                  Container(
-                    margin: const EdgeInsets.only(top: 20, right: 20),
-                    padding: const EdgeInsets.all(22),
-                    constraints: BoxConstraints(
-                      maxHeight: MediaQuery.of(context).size.height * 0.85,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Center(
-                            child: Text(
-                              'Filter',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.black,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-
-                          // Staff (web: Staff)
-                          const Text('Staff', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                isExpanded: true,
-                                value: staffList.contains(tempStaff) ? tempStaff : 'All',
-                                icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),
-                                items: staffList.map((String value) {
-                                  return DropdownMenuItem<String>(
-                                    value: value,
-                                    child: Row(
-                                      children: [
-                                        if (value != 'All') ...[
-                                          const Icon(Icons.badge_outlined, size: 18, color: Color(0xFF1E88E5)),
-                                          const SizedBox(width: 10),
-                                        ],
-                                        Expanded(
-                                          child: Text(
-                                            value,
-                                            style: const TextStyle(
-                                              fontSize: 15,
-                                              color: Color(0xFF1E293B),
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                            overflow: TextOverflow.ellipsis,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
-                                onChanged: (newValue) {
-                                  if (newValue != null) {
-                                    setDialogState(() => tempStaff = newValue);
-                                  }
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Category
-                          const Text('Category', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                isExpanded: true,
-                                value: categories.contains(tempCategory) ? tempCategory : 'All',
-                                icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),
-                                items: [
-                                  for (final c in ['All', ...categories])
-                                    DropdownMenuItem(
-                                      value: c,
-                                      child: Text(c,
-                                          style: const TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500)),
-                                    ),
-                                ],
-                                onChanged: (newValue) {
-                                  if (newValue != null) {
-                                    setDialogState(() => tempCategory = newValue);
-                                  }
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Status
-                          const Text('Status', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                          const SizedBox(height: 4),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF8FAFC),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-                            ),
-                            child: DropdownButtonHideUnderline(
-                              child: DropdownButton<String>(
-                                isExpanded: true,
-                                value: tempStatus,
-                                icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),
-                                items: const [
-                                  DropdownMenuItem(value: 'All', child: Text('All', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
-                                  DropdownMenuItem(value: 'Active', child: Text('Active', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
-                                  DropdownMenuItem(value: 'Inactive', child: Text('Inactive', style: TextStyle(fontSize: 15, color: Color(0xFF1E293B), fontWeight: FontWeight.w500))),
-                                ],
-                                onChanged: (newValue) {
-                                  if (newValue != null) {
-                                    setDialogState(() => tempStatus = newValue);
-                                  }
-                                },
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-
-                          // Date Pickers
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('Start Date', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                                    const SizedBox(height: 4),
-                                    InkWell(
-                                      onTap: () async {
-                                        final picked = await showDatePicker(
-                                          context: context,
-                                          initialDate: tempStart ?? DateTime.now(),
-                                          firstDate: DateTime(2020),
-                                          lastDate: DateTime(2030),
-                                        );
-                                        if (picked != null) {
-                                          setDialogState(() => tempStart = picked);
-                                        }
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                                        decoration: const BoxDecoration(
-                                          border: Border(bottom: BorderSide(color: Colors.blue)),
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              tempStart != null ? DateFormat('dd-MMM-yyyy').format(tempStart!) : 'Select',
-                                              style: TextStyle(
-                                                  fontSize: 12,
-                                                  color: tempStart != null ? Colors.black : Colors.grey),
-                                            ),
-                                            const Icon(Icons.calendar_today, color: Colors.blue, size: 18),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    const Text('End Date', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                                    const SizedBox(height: 4),
-                                    InkWell(
-                                      onTap: () async {
-                                        final picked = await showDatePicker(
-                                          context: context,
-                                          initialDate: tempEnd ?? DateTime.now(),
-                                          firstDate: DateTime(2020),
-                                          lastDate: DateTime(2030),
-                                        );
-                                        if (picked != null) {
-                                          setDialogState(() => tempEnd = picked);
-                                        }
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-                                        decoration: const BoxDecoration(
-                                          border: Border(bottom: BorderSide(color: Colors.blue)),
-                                        ),
-                                        child: Row(
-                                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                          children: [
-                                            Text(
-                                              tempEnd != null ? DateFormat('dd-MMM-yyyy').format(tempEnd!) : 'Select',
-                                              style: TextStyle(
-                                                  fontSize: 12,
-                                                  color: tempEnd != null ? Colors.black : Colors.grey),
-                                            ),
-                                            const Icon(Icons.calendar_today, color: Colors.blue, size: 18),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 24),
-
-                          ElevatedButton(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: _kPrimaryBlue,
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(vertical: 14),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                            ),
-                            onPressed: () {
-                              context.read<CustomerBloc>().add(FilterCustomers(
-                                    staffName: tempStaff,
-                                    category: tempCategory,
-                                    status: tempStatus,
-                                    territory: 'All',
-                                    startDate: tempStart,
-                                    endDate: tempEnd,
-                                  ));
-                              Navigator.pop(ctx);
-                            },
-                            child: const Text('Apply', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Positioned(
-                    top: 0,
-                    right: 0,
-                    child: GestureDetector(
-                      onTap: () => Navigator.pop(ctx),
-                      child: Container(
-                        padding: const EdgeInsets.all(4),
-                        decoration: BoxDecoration(
-                          color: Colors.transparent,
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 2),
-                        ),
-                        child: const Icon(Icons.close, color: Colors.white, size: 24),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            );
+    final bloc = context.read<CustomerBloc>();
+    String tempStaff = currentStaff;
+    String tempCategory = currentCategory;
+    String tempStatus = currentStatus;
+    DateTime? tempStart = currentStartDate;
+    DateTime? tempEnd = currentEndDate;
+    // a panel from the bottom (like Leads and Tasks), not a dialog over the whole screen
+    await showFilterSheet<void>(
+      context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => FilterSheetLayout(
+          onClear: () => setSheet(() {
+            tempStaff = 'All';
+            tempCategory = 'All';
+            tempStatus = 'All';
+            tempStart = null;
+            tempEnd = null;
+          }),
+          onApply: () {
+            bloc.add(FilterCustomers(
+              staffName: tempStaff,
+              category: tempCategory,
+              status: tempStatus,
+              territory: 'All',
+              startDate: tempStart,
+              endDate: tempEnd,
+            ));
+            Navigator.pop(ctx);
           },
-        );
-      },
+          children: [
+            FilterDropdown(
+              label: 'Staff',
+              value: tempStaff,
+              items: [for (final s in staffList) (s, s)],
+              onChanged: (v) => setSheet(() => tempStaff = v),
+            ),
+            FilterDropdown(
+              label: 'Category',
+              value: tempCategory,
+              items: [for (final c in ['All', ...categories]) (c, c)],
+              onChanged: (v) => setSheet(() => tempCategory = v),
+            ),
+            FilterDropdown(
+              label: 'Status',
+              value: tempStatus,
+              items: const [('All', 'All'), ('Active', 'Active'), ('Inactive', 'Inactive')],
+              onChanged: (v) => setSheet(() => tempStatus = v),
+            ),
+            FilterDateRange(
+              label: 'Date',
+              from: tempStart,
+              to: tempEnd,
+              onFrom: (d) => setSheet(() => tempStart = d),
+              onTo: (d) => setSheet(() => tempEnd = d),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -469,9 +238,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
             child: BlocBuilder<CustomerBloc, CustomerState>(
               builder: (context, state) {
                 if (state is CustomerLoading || state is CustomerInitial) {
-                  return const Center(
-                    child: CircularProgressIndicator(color: _kPrimaryBlue),
-                  );
+                  return const SkeletonList();
                 }
 
                 if (state is CustomerError) {
@@ -508,7 +275,9 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     );
                   }
 
-                  return ListView.separated(
+                  return NotificationListener<UserScrollNotification>(
+                    onNotification: _fab.onScroll,
+                    child: ListView.separated(
                     padding: const EdgeInsets.only(top: 4, bottom: 84),
                     itemCount: customers.length,
                     separatorBuilder: (_, __) => const Divider(
@@ -520,8 +289,13 @@ class _CustomersScreenState extends State<CustomersScreen> {
                     ),
                     itemBuilder: (context, index) {
                       final customer = customers[index];
-                      return _buildCustomerItem(context, customer);
+                      return FadeSlideIn(
+                        onceKey: 'customer-${customer.id}',
+                        delay: FadeSlideIn.stagger(index, stepMs: 35),
+                        child: PressScale(child: _buildCustomerItem(context, customer)),
+                      );
                     },
+                  ),
                   );
                 }
 
@@ -532,11 +306,14 @@ class _CustomersScreenState extends State<CustomersScreen> {
         ],
       ),
       floatingActionButton: RolePermissionService.instance.canAddCustomer
-          ? FloatingActionButton(
-              backgroundColor: _kPrimaryBlue,
-              elevation: 4,
-              onPressed: () => context.push('/customers/add'),
-              child: const Icon(Icons.add, color: Colors.white, size: 32),
+          ? ScrollHideFab(
+              controller: _fab,
+              child: FloatingActionButton(
+                backgroundColor: _kPrimaryBlue,
+                elevation: 4,
+                onPressed: () => context.push('/customers/add'),
+                child: const Icon(Icons.add, color: Colors.white, size: 32),
+              ),
             )
           : null,
     );

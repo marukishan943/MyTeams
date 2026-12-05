@@ -1,3 +1,4 @@
+import '../../../../widgets/motion.dart';
 import 'dart:async';
 
 import '../../../../core/services/role_permission_service.dart';
@@ -10,7 +11,6 @@ import 'package:intl/intl.dart';
 import '../../data/services/lead_list_service.dart';
 import '../../domain/entities/lead.dart';
 import '../bloc/lead_bloc.dart';
-import '../bloc/lead_event.dart';
 import '../bloc/lead_state.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -48,6 +48,8 @@ class _LeadsScreenState extends State<LeadsScreen>
   int _countsGeneration = 0;
   final _open = _LeadPages();
   final _closed = _LeadPages();
+  /// the + button hides while scrolling down a list
+  final _fab = FabScrollController();
 
   // Filters sheet choices (same lists as the web)
   List<({String key, String name})> _sources = const [];
@@ -70,6 +72,7 @@ class _LeadsScreenState extends State<LeadsScreen>
     _tabController.dispose();
     _searchController.dispose();
     _searchDebounce?.cancel();
+    _fab.dispose();
     super.dispose();
   }
 
@@ -236,7 +239,9 @@ class _LeadsScreenState extends State<LeadsScreen>
             _reloadAll();
           }
         },
-        child: TabBarView(
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: _fab.onScroll,
+          child: TabBarView(
           controller: _tabController,
           children: [
             _buildStatsTab(context),
@@ -244,15 +249,19 @@ class _LeadsScreenState extends State<LeadsScreen>
             _buildLeadsListTab(context, _closed, closed: true),
           ],
         ),
+        ),
       ),
       floatingActionButton: RolePermissionService.instance.canAddLead
-          ? FloatingActionButton(
-              onPressed: () async {
-                await context.push('/leads/add');
-                if (mounted) _reloadAll();
-              },
-              backgroundColor: _kPrimaryBlue,
-              child: const Icon(Icons.add, color: Colors.white, size: 28),
+          ? ScrollHideFab(
+              controller: _fab,
+              child: FloatingActionButton(
+                onPressed: () async {
+                  await context.push('/leads/add');
+                  if (mounted) _reloadAll();
+                },
+                backgroundColor: _kPrimaryBlue,
+                child: const Icon(Icons.add, color: Colors.white, size: 28),
+              ),
             )
           : null,
     );
@@ -459,7 +468,9 @@ class _LeadsScreenState extends State<LeadsScreen>
           child: RefreshIndicator(
             color: _kPrimaryBlue,
             onRefresh: () async => _reloadAll(),
-            child: leads.isEmpty && !p.loading
+            child: leads.isEmpty && p.loading
+                ? const SkeletonList()
+                : leads.isEmpty && !p.loading
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),
                     children: [
@@ -501,11 +512,15 @@ class _LeadsScreenState extends State<LeadsScreen>
                         }
                         final lead = leads[index];
                         final showDateHeader = index == 0 || !_isSameDay(leads[index - 1].date, lead.date);
-                        return Column(
-                          children: [
-                            if (showDateHeader) _buildDateHeader(context, lead.date),
-                            _buildLeadCard(context, lead),
-                          ],
+                        return FadeSlideIn(
+                          onceKey: 'lead-${lead.id}',
+                          delay: FadeSlideIn.stagger(index, stepMs: 35),
+                          child: Column(
+                            children: [
+                              if (showDateHeader) _buildDateHeader(context, lead.date),
+                              PressScale(child: _buildLeadCard(context, lead)),
+                            ],
+                          ),
                         );
                       },
                     ),
@@ -527,7 +542,9 @@ class _LeadsScreenState extends State<LeadsScreen>
           setState(() => p.stage = key);
           _loadPage(p, closed: closed, reset: true);
         },
-        child: Container(
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          curve: Motion.curve,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: active ? color : Colors.white,
@@ -613,8 +630,8 @@ class _LeadsScreenState extends State<LeadsScreen>
               SizedBox(height: isSmall ? 6 : 8),
               FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(
-                  count.toString(),
+                child: CountUp(
+                  count,
                   style: TextStyle(
                     fontSize: countSize,
                     fontWeight: FontWeight.w800,
@@ -952,6 +969,9 @@ class _LeadFilterSheetState extends State<_LeadFilterSheet> {
 
   Widget _dropdown(String label, String value, List<DropdownMenuItem<String>> items, ValueChanged<String> onChanged) =>
       DropdownButtonFormField<String>(
+        borderRadius: BorderRadius.circular(12),
+        dropdownColor: Colors.white,
+        menuMaxHeight: 380,
         value: items.any((i) => i.value == value) ? value : '',
         isExpanded: true,
         decoration: _deco(label),

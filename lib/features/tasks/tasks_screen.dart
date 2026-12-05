@@ -1,3 +1,4 @@
+import '../../widgets/motion.dart';
 import 'package:flutter/material.dart';
 
 import '../../theme/app_colors.dart';
@@ -17,6 +18,8 @@ class TasksScreen extends StatefulWidget {
 
 class _TasksScreenState extends State<TasksScreen> {
   final _searchController = TextEditingController();
+  /// the Add button hides while scrolling down the list
+  final _fab = FabScrollController();
   List<CrmTask> _tasks = [];
   TaskSettings _settings = const TaskSettings();
   bool _loading = true;
@@ -51,6 +54,7 @@ class _TasksScreenState extends State<TasksScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _fab.dispose();
     super.dispose();
   }
 
@@ -275,7 +279,9 @@ class _TasksScreenState extends State<TasksScreen> {
     final on = _tab == id;
     return GestureDetector(
       onTap: () => setState(() => _tab = id),
-      child: Container(
+      child: AnimatedContainer(
+        duration: Motion.fast,
+        curve: Motion.curve,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -292,7 +298,7 @@ class _TasksScreenState extends State<TasksScreen> {
               color: on ? Colors.white24 : const Color(0xFFF1F5F9),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: Text('$n',
+            child: PopNumber('$n',
                 style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: on ? Colors.white : AppColors.textSecondary)),
           ),
         ]),
@@ -347,7 +353,9 @@ class _TasksScreenState extends State<TasksScreen> {
           IconButton(icon: const Icon(Icons.refresh, color: Colors.white), tooltip: 'Refresh', onPressed: _load),
         ],
       ),
-      body: RefreshIndicator(
+      body: NotificationListener<UserScrollNotification>(
+        onNotification: _fab.onScroll,
+        child: RefreshIndicator(
         color: kTaskBlue,
         onRefresh: _load,
         child: CustomScrollView(
@@ -452,8 +460,9 @@ class _TasksScreenState extends State<TasksScreen> {
               ),
             if (_loading)
               const SliverFillRemaining(
-                hasScrollBody: false,
-                child: Center(child: CircularProgressIndicator(color: kTaskBlue)),
+                // the placeholder list scrolls itself, so it fills what is left
+                hasScrollBody: true,
+                child: SkeletonList(count: 5),
               )
             else if (rows.isEmpty)
               SliverFillRemaining(
@@ -465,23 +474,33 @@ class _TasksScreenState extends State<TasksScreen> {
                 padding: const EdgeInsets.only(top: 8, bottom: 90),
                 sliver: SliverList.builder(
                   itemCount: rows.length,
-                  itemBuilder: (_, i) => TaskCard(
-                    task: rows[i],
-                    showAssignee: showAssignee,
-                    showDoneTime: _tab == 'done',
-                    onTap: () => _open(rows[i]),
+                  itemBuilder: (_, i) => FadeSlideIn(
+                    onceKey: 'task-${rows[i].id}-$_tab',
+                    delay: FadeSlideIn.stagger(i, stepMs: 35),
+                    child: PressScale(
+                      child: TaskCard(
+                        task: rows[i],
+                        showAssignee: showAssignee,
+                        showDoneTime: _tab == 'done',
+                        onTap: () => _open(rows[i]),
+                      ),
+                    ),
                   ),
                 ),
               ),
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        backgroundColor: kTaskBlue,
-        onPressed: _openAdd,
-        icon: const Icon(Icons.add, color: Colors.white),
-        label: Text(_canAssign ? 'Assign Task' : 'Add Follow-up',
-            style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+      ),
+      floatingActionButton: ScrollHideFab(
+        controller: _fab,
+        child: FloatingActionButton.extended(
+          backgroundColor: kTaskBlue,
+          onPressed: _openAdd,
+          icon: const Icon(Icons.add, color: Colors.white),
+          label: Text(_canAssign ? 'Assign Task' : 'Add Follow-up',
+              style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600)),
+        ),
       ),
     );
   }

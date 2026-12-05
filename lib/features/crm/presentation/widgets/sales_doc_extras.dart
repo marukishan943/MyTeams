@@ -400,6 +400,9 @@ class WarehouseField extends StatelessWidget {
           decoration: _boxDecoration(),
           child: DropdownButtonHideUnderline(
             child: DropdownButton<String>(
+              borderRadius: BorderRadius.circular(12),
+              dropdownColor: Colors.white,
+              menuMaxHeight: 380,
               value: list.any((w) => w.id == value) ? value : null,
               hint: const Text('Please Select'),
               isExpanded: true,
@@ -477,6 +480,9 @@ class _SalesCustomFieldInputState extends State<SalesCustomFieldInput> {
         decoration: _boxDecoration(),
         child: DropdownButtonHideUnderline(
           child: DropdownButton<String>(
+            borderRadius: BorderRadius.circular(12),
+            dropdownColor: Colors.white,
+            menuMaxHeight: 380,
             value: v.isEmpty ? '' : v,
             isExpanded: true,
             icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),

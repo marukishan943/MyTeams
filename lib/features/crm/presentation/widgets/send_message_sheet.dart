@@ -190,6 +190,9 @@ class _SendMessageSheetState extends State<SendMessageSheet> {
               )
             else ...[
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(12),
+                dropdownColor: Colors.white,
+                menuMaxHeight: 380,
                 value: _templateId,
                 isExpanded: true,
                 decoration: InputDecoration(labelText: 'Template', border: inputBorder, isDense: true),

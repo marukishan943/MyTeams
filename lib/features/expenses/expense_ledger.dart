@@ -412,6 +412,9 @@ class _ExpenseLedgerScreenState extends State<ExpenseLedgerScreen> {
             decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFE2E8F0))),
             child: Column(children: [
               DropdownButtonFormField<String>(
+                borderRadius: BorderRadius.circular(12),
+                dropdownColor: Colors.white,
+                menuMaxHeight: 380,
                 value: _person,
                 isExpanded: true,
                 decoration: InputDecoration(labelText: 'Ledger', isDense: true, border: OutlineInputBorder(borderRadius: BorderRadius.circular(8))),

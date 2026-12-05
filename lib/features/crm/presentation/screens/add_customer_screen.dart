@@ -583,6 +583,9 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
+          borderRadius: BorderRadius.circular(12),
+          dropdownColor: Colors.white,
+          menuMaxHeight: 380,
           value: effectiveValue,
           isExpanded: true,
           icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),

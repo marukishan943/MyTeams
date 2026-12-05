@@ -1,3 +1,5 @@
+import '../../data/services/bill_pdf_service.dart';
+import '../../../../widgets/action_sheet.dart';
 import 'package:flutter/material.dart';
 import '../../../../widgets/app_dialogs.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -86,37 +88,39 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
   bool get _canEditDoc => !widget.restricted && !_isCancelled && _currentOrder.status != OrderStatus.converted;
 
   /// web "More actions" menu (Send to Dispatch, Self Dispatch Done, Cancel, Re-Open, Delete)
-  List<PopupMenuEntry<String>> _menuItems() {
+  List<SheetAction<String>> _menuItems() {
     if (widget.restricted) return const [];
-    PopupMenuItem<String> item(String v, IconData icon, String text, {Color color = const Color(0xFF1A237E)}) =>
-        PopupMenuItem(
-          value: v,
-          child: Row(children: [
-            Icon(icon, size: 20, color: color),
-            const SizedBox(width: 12),
-            Text(text, style: TextStyle(color: v == 'cancel' || v == 'delete' ? const Color(0xFFE11D48) : null)),
-          ]),
-        );
     return [
       if (_isInvoice && !_isCancelled && _currentOrder.dispatch == null) ...[
-        item('to_dispatch', Icons.local_shipping_outlined, 'Send to Dispatch'),
-        item('self_dispatch', Icons.inventory_2_outlined, 'Self Dispatch Done', color: const Color(0xFF059669)),
+        const SheetAction(
+          value: 'to_dispatch',
+          icon: Icons.local_shipping_outlined,
+          label: 'Send to Dispatch',
+          subtitle: 'The dispatch department adds the courier / tracking details',
+        ),
+        const SheetAction(
+          value: 'self_dispatch',
+          icon: Icons.inventory_2_outlined,
+          label: 'Self Dispatch Done',
+          subtitle: 'You have already dispatched it yourself',
+          color: Color(0xFF059669),
+        ),
       ],
+      if (_isProforma && _isCancelled)
+        const SheetAction(value: 'reopen', icon: Icons.restart_alt, label: 'Re-Open', subtitle: 'Make this cancelled proforma active again'),
       // UpTeams: an invoice can be cancelled only while nothing is paid on it
       if (!_isCancelled && (!_isInvoice || _currentOrder.paidAmount == 0))
-        item('cancel', Icons.block, 'Cancel', color: const Color(0xFFE11D48)),
-      if (_isProforma && _isCancelled) item('reopen', Icons.check, 'Re-Open'),
+        const SheetAction(value: 'cancel', icon: Icons.block, label: 'Cancel', subtitle: 'Mark this document as cancelled', destructive: true),
       // UpTeams: a PI or Invoice can be deleted only after it is cancelled
       if (RolePermissionService.instance.isAdmin && _isCancelled)
-        item('delete', Icons.delete_outline, 'Delete', color: const Color(0xFFE11D48)),
+        const SheetAction(value: 'delete', icon: Icons.delete_outline, label: 'Delete', subtitle: 'Remove it permanently', destructive: true),
     ];
   }
 
-  Widget _moreMenu() => PopupMenuButton<String>(
-        icon: const Icon(Icons.more_vert, color: Colors.white),
-        tooltip: 'More actions',
+  Widget _moreMenu() => MoreActionsButton<String>(
+        title: '${BillPdfService.docName(_currentOrder.type)} ${BillPdfService.docLabel(_currentOrder)}',
+        actions: _menuItems,
         onSelected: _onMenu,
-        itemBuilder: (_) => _menuItems(),
       );
 
   Future<void> _onMenu(String v) async {
@@ -804,8 +808,14 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                   ),
                 ),
                 const SizedBox(width: 4),
-                PopupMenuButton<String>(
-                  icon: const Icon(Icons.more_vert, color: Colors.grey, size: 20),
+                MoreActionsButton<String>(
+                  title: 'Payment',
+                  color: Colors.grey,
+                  size: 20,
+                  actions: () => const [
+                    SheetAction(value: 'edit', icon: Icons.edit_outlined, label: 'Edit payment', subtitle: 'Change the amount, date or mode'),
+                    SheetAction(value: 'delete', icon: Icons.delete_outline, label: 'Delete payment', destructive: true),
+                  ],
                   onSelected: (val) {
                     if (val == 'edit') {
                       _navigateToEditPayment(payment);
@@ -813,28 +823,6 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                       _showDeletePaymentDialog(payment);
                     }
                   },
-                  itemBuilder: (ctx) => [
-                    const PopupMenuItem(
-                      value: 'edit',
-                      child: Row(
-                        children: [
-                          Icon(Icons.edit_outlined, size: 20),
-                          SizedBox(width: 8),
-                          Text('Edit'),
-                        ],
-                      ),
-                    ),
-                    const PopupMenuItem(
-                      value: 'delete',
-                      child: Row(
-                        children: [
-                          Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                          SizedBox(width: 8),
-                          Text('Delete', style: TextStyle(color: Colors.red)),
-                        ],
-                      ),
-                    ),
-                  ],
                 ),
               ],
             ),

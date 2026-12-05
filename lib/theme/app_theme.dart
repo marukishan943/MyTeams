@@ -16,6 +16,11 @@ class AppTheme {
         error: AppColors.error,
       ),
       scaffoldBackgroundColor: AppColors.background,
+      // one smooth screen change everywhere (new pages fade and slide in from the right)
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+      }),
       
       // Text styling setup
       textTheme: baseTheme.textTheme.copyWith(
@@ -131,11 +136,29 @@ class AppTheme {
         backgroundColor: Colors.white,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
       ),
+      // ⋮ menus: open below the button, white card with a soft shadow and a thin border
       popupMenuTheme: PopupMenuThemeData(
         color: Colors.white,
         surfaceTintColor: Colors.transparent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        elevation: 8,
+        shadowColor: Colors.black.withValues(alpha: 0.18),
+        position: PopupMenuPosition.under,
+        menuPadding: const EdgeInsets.symmetric(vertical: 6),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(14),
+          side: const BorderSide(color: Color(0xFFE5E7EB)),
+        ),
+        labelTextStyle: WidgetStateProperty.all(
+          const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
+        ),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500, color: AppColors.textPrimary),
       ),
+      // the open list of a dropdown field (DropdownButton menus are drawn on canvasColor)
+      canvasColor: Colors.white,
+      // tap / hover highlight of a dropdown or menu row: light app blue instead of grey
+      highlightColor: AppColors.primary.withValues(alpha: 0.06),
+      splashColor: AppColors.primary.withValues(alpha: 0.08),
+      focusColor: AppColors.primary.withValues(alpha: 0.08),
       textButtonTheme: TextButtonThemeData(
         style: TextButton.styleFrom(
           foregroundColor: AppColors.primary,

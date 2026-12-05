@@ -164,6 +164,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButtonFormField<String>(
+                    borderRadius: BorderRadius.circular(12),
+                    dropdownColor: Colors.white,
+                    menuMaxHeight: 380,
                     value: _selectedProduct,
                     hint: Text(
                       _loadingProducts ? 'Loading products...' : (_inventory.isEmpty ? 'No products in Inventory' : 'Please Select'),
@@ -280,6 +283,9 @@ class _AddItemScreenState extends State<AddItemScreen> {
                           padding: const EdgeInsets.symmetric(horizontal: 10),
                           child: DropdownButtonHideUnderline(
                             child: DropdownButton<bool>(
+                              borderRadius: BorderRadius.circular(12),
+                              dropdownColor: Colors.white,
+                              menuMaxHeight: 380,
                               value: _isPercentageDiscount,
                               items: const [
                                 DropdownMenuItem(

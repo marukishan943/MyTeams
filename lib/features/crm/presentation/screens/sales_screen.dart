@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/filter_sheet.dart';
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/services/inventory_service.dart';
@@ -23,6 +25,8 @@ class _SalesScreenState extends State<SalesScreen>
   Future<List<InventoryProduct>>? _inventoryFuture;
 
   late TabController _tabController;
+  /// the + button hides while scrolling down a list
+  final _fab = FabScrollController();
   String _selectedStaff = 'All';
   DateTime? _startDate;
   DateTime? _endDate;
@@ -40,6 +44,7 @@ class _SalesScreenState extends State<SalesScreen>
   @override
   void dispose() {
     _tabController.dispose();
+    _fab.dispose();
     super.dispose();
   }
 
@@ -50,23 +55,49 @@ class _SalesScreenState extends State<SalesScreen>
   Future<void> _navigateToDetail(BuildContext context, LeadOrder order) => openSalesDocument(context, order);
 
   void _showFilterDialog(List<String> staffList) {
-    showDialog(
-      context: context,
-      builder: (context) {
-        return _SalesFilterDialog(
-          staffList: staffList,
-          initialStaff: _selectedStaff,
-          initialStartDate: _startDate,
-          initialEndDate: _endDate,
-          onApply: (staff, start, end) {
+    var staff = _selectedStaff;
+    DateTime? start = _startDate;
+    DateTime? end = _endDate;
+    // a panel from the bottom (like Leads and Tasks), not a dialog over the whole screen
+    showFilterSheet<void>(
+      context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => FilterSheetLayout(
+          onClear: () => setSheet(() {
+            staff = 'All';
+            start = null;
+            end = null;
+          }),
+          onApply: () {
             setState(() {
               _selectedStaff = staff;
               _startDate = start;
               _endDate = end;
             });
+            Navigator.pop(ctx);
           },
-        );
-      },
+          children: [
+            FilterDropdown(
+              label: 'Staff',
+              value: staff,
+              items: [for (final s in staffList) (s, s)],
+              onChanged: (v) => setSheet(() => staff = v),
+            ),
+            FilterDateRange(
+              from: start,
+              to: end,
+              onFrom: (d) => setSheet(() {
+                start = d;
+                if (d != null && end != null && end!.isBefore(d)) end = d;
+              }),
+              onTo: (d) => setSheet(() {
+                end = d;
+                if (d != null && start != null && start!.isAfter(d)) start = d;
+              }),
+            ),
+          ],
+        ),
+      ),
     );
   }
 
@@ -136,11 +167,11 @@ class _SalesScreenState extends State<SalesScreen>
               ],
             ),
           ),
-          body: () {
+          body: NotificationListener<UserScrollNotification>(
+            onNotification: _fab.onScroll,
+            child: () {
             if (state is SalesLoading || state is SalesInitial) {
-              return const Center(
-                child: CircularProgressIndicator(color: _kPrimaryBlue),
-              );
+              return const SkeletonList();
             }
             if (state is SalesError) {
               return Center(
@@ -197,8 +228,11 @@ class _SalesScreenState extends State<SalesScreen>
             }
             return const SizedBox.shrink();
           }(),
+          ),
           floatingActionButton: ((_tabController.index == 1 || _tabController.index == 2) && RolePermissionService.instance.canAddSales)
-              ? FloatingActionButton(
+              ? ScrollHideFab(
+                  controller: _fab,
+                  child: FloatingActionButton(
                   backgroundColor: _kPrimaryBlue,
                   foregroundColor: Colors.white,
                   elevation: 4,
@@ -216,6 +250,7 @@ class _SalesScreenState extends State<SalesScreen>
                       salesBloc.add(RefreshSales());
                     }
                   },
+                ),
                 )
               : null,
         );
@@ -226,8 +261,6 @@ class _SalesScreenState extends State<SalesScreen>
   // ─── Stats Tab ─────────────────────────────────────────────────────────────
 
   Widget _buildStatsTab(SalesLoaded state, List<LeadOrder> proformas, List<LeadOrder> invoices, List<LeadOrder> orders) {
-    final currencyFormat =
-        NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
     final now = DateTime.now();
     final startOfMonth = DateTime(now.year, now.month, 1);
 
@@ -288,20 +321,21 @@ class _SalesScreenState extends State<SalesScreen>
           ),
           const SizedBox(height: 16),
           // one full-width row per document type: big amounts always fit on one line
-          _buildStatCard('Proforma Invoices', currencyFormat.format(pfiTotal), pfiCount, Icons.request_quote_outlined,
+          _buildStatCard('Proforma Invoices', pfiTotal, pfiCount, Icons.request_quote_outlined,
               onTap: () => _tabController.animateTo(1)),
           const SizedBox(height: 12),
-          _buildStatCard('Invoices', currencyFormat.format(invTotal), invCount, Icons.receipt_long_outlined,
+          _buildStatCard('Invoices', invTotal, invCount, Icons.receipt_long_outlined,
               onTap: () => _tabController.animateTo(2)),
           const SizedBox(height: 12),
-          _buildStatCard('Orders', currencyFormat.format(ordTotal), ordCount, Icons.shopping_bag_outlined,
+          _buildStatCard('Orders', ordTotal, ordCount, Icons.shopping_bag_outlined,
               onTap: () => _tabController.animateTo(3)),
         ],
       ),
     );
   }
 
-  Widget _buildStatCard(String label, String amount, int count, IconData icon, {VoidCallback? onTap}) {
+  Widget _buildStatCard(String label, double amount, int count, IconData icon, {VoidCallback? onTap}) {
+    final money = NumberFormat.currency(locale: 'en_IN', symbol: '₹', decimalDigits: 0);
     return Material(
       color: const Color(0xFFEEF0FB),
       borderRadius: BorderRadius.circular(14),
@@ -336,7 +370,9 @@ class _SalesScreenState extends State<SalesScreen>
                 child: FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerRight,
-                  child: Text(amount, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: _kPrimaryBlue)),
+                  child: CountUp(amount,
+                      format: (v) => money.format(v),
+                      style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold, color: _kPrimaryBlue)),
                 ),
               ),
               const SizedBox(width: 4),
@@ -371,15 +407,21 @@ class _SalesScreenState extends State<SalesScreen>
         final order = items[index];
         final showHeader = index == 0 ||
             !_isSameDay(items[index - 1].date, order.date);
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (showHeader) _buildDateHeader(order.date),
-            GestureDetector(
-              onTap: () => _navigateToDetail(context, order),
-              child: _buildSalesCard(order, leadNames, currencyFormat),
-            ),
-          ],
+        return FadeSlideIn(
+          onceKey: 'sale-${order.id}',
+          delay: FadeSlideIn.stagger(index, stepMs: 35),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showHeader) _buildDateHeader(order.date),
+              PressScale(
+                child: GestureDetector(
+                  onTap: () => _navigateToDetail(context, order),
+                  child: _buildSalesCard(order, leadNames, currencyFormat),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -669,15 +711,21 @@ class _SalesScreenState extends State<SalesScreen>
         final item = allPayments[index];
         final showHeader = index == 0 || !_isSameDay(allPayments[index - 1].payment.date, item.payment.date);
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (showHeader) _buildDateHeader(item.payment.date),
-            GestureDetector(
-              onTap: () => _navigateToDetail(context, item.order),
-              child: _buildPaymentCard(item, currencyFormat),
-            ),
-          ],
+        return FadeSlideIn(
+          onceKey: 'payment-${item.payment.id}',
+          delay: FadeSlideIn.stagger(index, stepMs: 35),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (showHeader) _buildDateHeader(item.payment.date),
+              PressScale(
+                child: GestureDetector(
+                  onTap: () => _navigateToDetail(context, item.order),
+                  child: _buildPaymentCard(item, currencyFormat),
+                ),
+              ),
+            ],
+          ),
         );
       },
     );
@@ -943,242 +991,4 @@ class _PaymentItem {
   final String leadName;
 
   _PaymentItem(this.payment, this.order, this.leadName);
-}
-
-class _SalesFilterDialog extends StatefulWidget {
-  final List<String> staffList;
-  final String initialStaff;
-  final DateTime? initialStartDate;
-  final DateTime? initialEndDate;
-  final Function(String, DateTime?, DateTime?) onApply;
-
-  const _SalesFilterDialog({
-    required this.staffList,
-    required this.initialStaff,
-    this.initialStartDate,
-    this.initialEndDate,
-    required this.onApply,
-  });
-
-  @override
-  State<_SalesFilterDialog> createState() => _SalesFilterDialogState();
-}
-
-class _SalesFilterDialogState extends State<_SalesFilterDialog> {
-  late String _selectedStaff;
-  DateTime? _startDate;
-  DateTime? _endDate;
-
-  @override
-  void initState() {
-    super.initState();
-    _selectedStaff = widget.initialStaff;
-    _startDate = widget.initialStartDate;
-    _endDate = widget.initialEndDate;
-  }
-
-  Future<void> _selectDate(BuildContext context, bool isStart) async {
-    final initialDate = isStart ? _startDate ?? DateTime.now() : _endDate ?? DateTime.now();
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initialDate,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2101),
-    );
-    if (picked != null) {
-      setState(() {
-        if (isStart) {
-          _startDate = picked;
-          if (_endDate != null && _endDate!.isBefore(_startDate!)) {
-            _endDate = _startDate;
-          }
-        } else {
-          _endDate = picked;
-          if (_startDate != null && _startDate!.isAfter(_endDate!)) {
-            _startDate = _endDate;
-          }
-        }
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Dialog(
-      backgroundColor: Colors.transparent,
-      insetPadding: const EdgeInsets.all(20),
-      child: Stack(
-        clipBehavior: Clip.none,
-        alignment: Alignment.topRight,
-        children: [
-          Container(
-            margin: const EdgeInsets.only(top: 20, right: 20),
-            padding: const EdgeInsets.all(24),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Center(
-                  child: Text(
-                    'Filter',
-                    style: TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.black,
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 24),
-                const Text('Reference', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                const SizedBox(height: 4),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFFCBD5E1), width: 1.2),
-                  ),
-                  child: DropdownButtonHideUnderline(
-                    child: DropdownButton<String>(
-                      isExpanded: true,
-                      value: _selectedStaff,
-                      icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),
-                      items: widget.staffList.map((String value) {
-                        return DropdownMenuItem<String>(
-                          value: value,
-                          child: Row(
-                            children: [
-                              if (value != 'All') ...[
-                                const Icon(Icons.badge_outlined, size: 18, color: Color(0xFF1E88E5)),
-                                const SizedBox(width: 10),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  value,
-                                  style: const TextStyle(
-                                    fontSize: 15,
-                                    color: Color(0xFF1E293B),
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }).toList(),
-                      onChanged: (newValue) {
-                        if (newValue != null) {
-                          setState(() => _selectedStaff = newValue);
-                        }
-                      },
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('Start Date', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                          const SizedBox(height: 4),
-                          InkWell(
-                            onTap: () => _selectDate(context, true),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                              decoration: const BoxDecoration(
-                                border: Border(bottom: BorderSide(color: Colors.blue)),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    _startDate != null ? DateFormat('dd-MMM-yyyy').format(_startDate!) : 'Select',
-                                    style: TextStyle(color: _startDate != null ? Colors.black : Colors.grey),
-                                  ),
-                                  const Icon(Icons.calendar_today, color: Colors.blue, size: 20),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text('End Date', style: TextStyle(color: Colors.grey, fontSize: 13)),
-                          const SizedBox(height: 4),
-                          InkWell(
-                            onTap: () => _selectDate(context, false),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
-                              decoration: const BoxDecoration(
-                                border: Border(bottom: BorderSide(color: Colors.blue)),
-                              ),
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    _endDate != null ? DateFormat('dd-MMM-yyyy').format(_endDate!) : 'Select',
-                                    style: TextStyle(color: _endDate != null ? Colors.black : Colors.grey),
-                                  ),
-                                  const Icon(Icons.calendar_today, color: Colors.blue, size: 20),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 32),
-                ElevatedButton(
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: const Color(0xFF3949AB),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                  ),
-                  onPressed: () {
-                    widget.onApply(_selectedStaff, _startDate, _endDate);
-                    Navigator.pop(context);
-                  },
-                  child: const Text('Apply', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
-                ),
-              ],
-            ),
-          ),
-          Positioned(
-            top: 0,
-            right: 0,
-            child: GestureDetector(
-              onTap: () => Navigator.pop(context),
-              child: Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: Colors.transparent,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: Colors.white, width: 2),
-                ),
-                child: const Icon(Icons.close, color: Colors.white, size: 24),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
 }

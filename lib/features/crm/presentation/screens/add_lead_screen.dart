@@ -927,6 +927,9 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
+          borderRadius: BorderRadius.circular(12),
+          dropdownColor: Colors.white,
+          menuMaxHeight: 380,
           value: effectiveValue,
           isExpanded: true,
           icon: const Icon(Icons.keyboard_arrow_down, color: Color(0xFF475569)),

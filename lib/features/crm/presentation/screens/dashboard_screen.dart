@@ -12,6 +12,7 @@ import '../../../auth/presentation/bloc/auth_event.dart';
 import '../../../tasks/crm_task_service.dart';
 import '../../data/services/dispatch_service.dart';
 import 'add_proforma_invoice_screen.dart';
+import '../../../../widgets/motion.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
 
@@ -114,11 +115,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadDispatch();
   }
 
+  /// false until role rights, module visibility, Tasks and Dispatch are known: the tiles then appear
+  /// together instead of Tasks / Dispatch popping in a moment later
+  bool _ready = false;
+
   Future<void> _fetchModuleVisibility() async {
-    // Sync current role permissions
-    await RolePermissionService.instance.syncPermissions();
-    _loadTasks();
-    _loadDispatch();
+    try {
+      // Sync current role permissions
+      await RolePermissionService.instance.syncPermissions();
+      await Future.wait([_loadTasks(), _loadDispatch(), _loadModuleVisibility()])
+          .timeout(const Duration(seconds: 12));
+    } catch (_) {
+      // slow / no network: show what is known
+    }
+    if (mounted && !_ready) setState(() => _ready = true);
+  }
+
+  Future<void> _loadModuleVisibility() async {
 
     // 1. Try company_settings table
     try {
@@ -538,15 +551,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
                 // Modules: only the ones the mobile app has screens for, shown when the company has the module on
                 // (web portal modules) AND the user's role has the right (Settings > Roles)
-                if (_crmItems(context).isNotEmpty) ...[
+                if (_ready && _crmItems(context).isNotEmpty) ...[
                   _buildSection(context, title: 'CRM', items: _crmItems(context)),
                   const SizedBox(height: 12),
                 ],
-                if (_hrmItems(context).isNotEmpty) ...[
-                  _buildSection(context, title: 'HRM', items: _hrmItems(context)),
+                if (_ready && _hrmItems(context).isNotEmpty) ...[
+                  _buildSection(context, title: 'HRM', items: _hrmItems(context), staggerStart: _crmItems(context).length),
                   const SizedBox(height: 12),
                 ],
-                if (_crmItems(context).isEmpty && _hrmItems(context).isEmpty) _noModules(),
+                if (!_ready)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 60),
+                    child: Center(child: CircularProgressIndicator(color: _kPrimaryBlue)),
+                  )
+                else if (_crmItems(context).isEmpty && _hrmItems(context).isEmpty)
+                  _noModules(),
                 const SizedBox(height: 32),
               ],
             ),
@@ -668,6 +687,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     BuildContext context, {
     required String title,
     required List<_DashboardItem> items,
+    int staggerStart = 0,
   }) {
     final screenWidth = MediaQuery.of(context).size.width;
     final horizontalMargin = screenWidth < 360 ? 12.0 : 16.0;
@@ -718,7 +738,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     for (int c = 0; c < 3; c++)
                       Expanded(
                         child: c < rows[r].length
-                            ? _buildDashboardIcon(context, rows[r][c])
+                            // tiles fade and rise in one after another
+                            ? FadeSlideIn(
+                                delay: FadeSlideIn.stagger(staggerStart + r * 3 + c, stepMs: 45),
+                                child: PressScale(scale: 0.94, child: _buildDashboardIcon(context, rows[r][c])),
+                              )
                             : const SizedBox.shrink(),
                       ),
                   ],
@@ -748,17 +772,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                width: iconBoxSize,
-                height: iconBoxSize,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFE8EAF6),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Badge(
-                  isLabelVisible: item.badge > 0,
-                  label: Text('${item.badge}'),
-                  offset: const Offset(10, -10),
+              // the count sits on the box's corner; the icon stays centred in the box
+              Badge(
+                isLabelVisible: item.badge > 0,
+                label: PopNumber(item.badge > 99 ? '99+' : '${item.badge}'),
+                offset: const Offset(-4, 4),
+                child: Container(
+                  width: iconBoxSize,
+                  height: iconBoxSize,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE8EAF6),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                   child: Icon(
                     item.icon,
                     color: _kPrimaryBlue,
@@ -1056,7 +1082,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             ? Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(color: const Color(0xFFE53935), borderRadius: BorderRadius.circular(10)),
-                child: Text(badge > 99 ? '99+' : '$badge',
+                child: PopNumber(badge > 99 ? '99+' : '$badge',
                     style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
               )
             : null,

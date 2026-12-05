@@ -773,6 +773,9 @@ class _ExpenseReportSheetState extends State<ExpenseReportSheet> {
             Row(children: [
               Expanded(
                 child: DropdownButtonFormField<DateTime>(
+                  borderRadius: BorderRadius.circular(12),
+                  dropdownColor: Colors.white,
+                  menuMaxHeight: 380,
                   value: _month,
                   isExpanded: true,
                   decoration: InputDecoration(labelText: 'Month', isDense: true, border: border),
@@ -786,6 +789,9 @@ class _ExpenseReportSheetState extends State<ExpenseReportSheet> {
               const SizedBox(width: 10),
               Expanded(
                 child: DropdownButtonFormField<String>(
+                  borderRadius: BorderRadius.circular(12),
+                  dropdownColor: Colors.white,
+                  menuMaxHeight: 380,
                   value: _person,
                   isExpanded: true,
                   decoration: InputDecoration(labelText: 'Person', isDense: true, border: border),

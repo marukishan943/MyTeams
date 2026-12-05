@@ -285,6 +285,9 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> with SalesDocFormMi
                       ),
                       child: DropdownButtonHideUnderline(
                         child: DropdownButton<String>(
+                          borderRadius: BorderRadius.circular(12),
+                          dropdownColor: Colors.white,
+                          menuMaxHeight: 380,
                           value: _staffList.contains(_selectedStaff)
                               ? _selectedStaff
                               : (_staffList.isNotEmpty ? _staffList.first : null),
@@ -571,6 +574,9 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> with SalesDocFormMi
                               padding: const EdgeInsets.symmetric(horizontal: 8),
                               child: DropdownButtonHideUnderline(
                                 child: DropdownButton<String>(
+                                  borderRadius: BorderRadius.circular(12),
+                                  dropdownColor: Colors.white,
+                                  menuMaxHeight: 380,
                                   value: _discountType,
                                   icon: const Icon(Icons.keyboard_arrow_down, size: 18, color: Color(0xFF475569)),
                                   items: const [

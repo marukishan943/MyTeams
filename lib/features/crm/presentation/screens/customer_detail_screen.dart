@@ -1,3 +1,4 @@
+import '../../../../widgets/action_sheet.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'add_customer_screen.dart';
@@ -420,23 +421,29 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                         tooltip: 'Delete',
                         onPressed: () => _showDeleteDialog(customer),
                       ),
-                    PopupMenuButton<String>(
-                      icon: const Icon(Icons.more_vert, color: Colors.white),
-                      tooltip: 'More actions',
+                    MoreActionsButton<String>(
+                      title: customer.name,
+                      subtitle: 'Customer #${customer.customerNumber}',
+                      actions: () => [
+                        customer.status == 'Active'
+                            ? const SheetAction(
+                                value: 'status',
+                                icon: Icons.pause_circle_outline,
+                                label: 'Mark Inactive',
+                                subtitle: 'Stop using this customer (needed before it can be deleted)',
+                                color: Color(0xFFB45309),
+                              )
+                            : const SheetAction(
+                                value: 'status',
+                                icon: Icons.check_circle_outline,
+                                label: 'Mark Active',
+                                subtitle: 'Use this customer again',
+                                color: Color(0xFF059669),
+                              ),
+                      ],
                       onSelected: (v) {
                         if (v == 'status') _toggleStatus(customer);
                       },
-                      itemBuilder: (_) => [
-                        PopupMenuItem(
-                          value: 'status',
-                          child: Row(children: [
-                            Icon(customer.status == 'Active' ? Icons.cancel_outlined : Icons.check_circle_outline,
-                                color: customer.status == 'Active' ? Colors.black54 : const Color(0xFF059669)),
-                            const SizedBox(width: 12),
-                            Text('Mark ${customer.status == 'Active' ? 'Inactive' : 'Active'}'),
-                          ]),
-                        ),
-                      ],
                     ),
                   ]
                 : [

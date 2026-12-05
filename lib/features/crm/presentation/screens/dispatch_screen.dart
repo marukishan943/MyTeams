@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/action_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -164,7 +166,7 @@ class _DispatchScreenState extends State<DispatchScreen> {
           ? Center(
               child: _error != null
                   ? Text(_error!, style: const TextStyle(color: Colors.red))
-                  : const CircularProgressIndicator(color: _kBlue),
+                  : const SkeletonList(count: 5),
             )
           : Column(children: [
               Container(
@@ -194,10 +196,14 @@ class _DispatchScreenState extends State<DispatchScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    PopupMenuButton<String>(
-                      initialValue: _preset,
+                    CompactMenuButton<String>(
+                      tooltip: 'Date',
+                      selected: _preset,
+                      actions: [
+                        for (final e in _presets.entries)
+                          SheetAction(value: e.key, icon: Icons.calendar_today_outlined, label: e.value),
+                      ],
                       onSelected: (v) => setState(() => _preset = v),
-                      itemBuilder: (_) => [for (final e in _presets.entries) PopupMenuItem(value: e.key, child: Text(e.value))],
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 11),
                         decoration: BoxDecoration(
@@ -225,7 +231,9 @@ class _DispatchScreenState extends State<DispatchScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
         onTap: () => setState(() => _tab = id),
-        child: Container(
+        child: AnimatedContainer(
+          duration: Motion.fast,
+          curve: Motion.curve,
           padding: const EdgeInsets.symmetric(vertical: 9),
           decoration: BoxDecoration(
             color: active ? tone : Colors.white,
@@ -268,7 +276,11 @@ class _DispatchScreenState extends State<DispatchScreen> {
           : ListView.builder(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
               itemCount: list.length,
-              itemBuilder: (_, i) => _row(b, list[i]),
+              itemBuilder: (_, i) => FadeSlideIn(
+                onceKey: 'dispatch-${list[i].id}-$_tab',
+                delay: FadeSlideIn.stagger(i, stepMs: 35),
+                child: PressScale(child: _row(b, list[i])),
+              ),
             ),
     );
   }

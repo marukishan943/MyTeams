@@ -346,6 +346,9 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
   Widget _assigneeField() {
     final items = _staff.isEmpty ? [_assignee] : _staff;
     return DropdownButtonFormField<String>(
+      borderRadius: BorderRadius.circular(12),
+      dropdownColor: Colors.white,
+      menuMaxHeight: 380,
       value: items.contains(_assignee) ? _assignee : null,
       isExpanded: true,
       decoration: _underline(),

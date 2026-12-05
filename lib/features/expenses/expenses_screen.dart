@@ -1,3 +1,5 @@
+import '../../widgets/motion.dart';
+import '../../widgets/action_sheet.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -25,6 +27,8 @@ class ExpensesScreen extends StatefulWidget {
 class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProviderStateMixin {
   late final TabController _tabs = TabController(length: 2, vsync: this)..addListener(() => setState(() {}));
   final _searchController = TextEditingController();
+  /// the + button hides while scrolling down a list
+  final _fab = FabScrollController();
 
   List<Expense> _expenses = [];
   List<ExpensePayment> _payments = [];
@@ -49,6 +53,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
   void dispose() {
     _tabs.dispose();
     _searchController.dispose();
+    _fab.dispose();
     super.dispose();
   }
 
@@ -191,9 +196,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
                   // totals
                   Row(
                     children: [
-                      Expanded(child: _statCard('Total Claimed', _inr.format(claimed), AppColors.textPrimary, Icons.receipt_long_outlined)),
+                      Expanded(child: _statCard('Total Claimed', claimed.toDouble(), AppColors.textPrimary, Icons.receipt_long_outlined)),
                       const SizedBox(width: 10),
-                      Expanded(child: _statCard('Total Approved', _inr.format(approved), AppColors.success, Icons.verified_outlined)),
+                      Expanded(child: _statCard('Total Approved', approved.toDouble(), AppColors.success, Icons.verified_outlined)),
                     ],
                   ),
                 ],
@@ -215,12 +220,16 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
                 itemBuilder: (_, i) {
                   final e = list[i];
                   final header = i == 0 || !_sameDay(list[i - 1].date, e.date);
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (header) _dateHeader(e.date),
-                      _claimCard(e),
-                    ],
+                  return FadeSlideIn(
+                    onceKey: 'expense-${e.id}',
+                    delay: FadeSlideIn.stagger(i, stepMs: 35),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (header) _dateHeader(e.date),
+                        PressScale(child: _claimCard(e)),
+                      ],
+                    ),
                   );
                 },
               ),
@@ -232,23 +241,22 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
 
   Widget _categoryMenu() {
     final on = _category != 'All';
-    return PopupMenuButton<String>(
+    const icons = {
+      'All': Icons.apps_outlined,
+      'Travel': Icons.directions_car_outlined,
+      'Food': Icons.restaurant_outlined,
+      'Hotel': Icons.hotel_outlined,
+      'Advance': Icons.account_balance_wallet_outlined,
+      'Other': Icons.more_horiz,
+    };
+    return CompactMenuButton<String>(
       tooltip: 'Category',
-      onSelected: (v) => setState(() => _category = v),
-      itemBuilder: (_) => [
+      selected: _category,
+      actions: [
         for (final c in ['All', ...ExpenseService.categories])
-          PopupMenuItem(
-            value: c,
-            child: Row(
-              children: [
-                Icon(c == _category ? Icons.radio_button_checked : Icons.radio_button_off,
-                    size: 18, color: c == _category ? _kPrimaryBlue : AppColors.textLight),
-                const SizedBox(width: 10),
-                Text(c == 'All' ? 'All Categories' : c),
-              ],
-            ),
-          ),
+          SheetAction(value: c, icon: icons[c] ?? Icons.label_outline, label: c == 'All' ? 'All Categories' : c),
       ],
+      onSelected: (v) => setState(() => _category = v),
       child: Container(
         height: 44,
         padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -275,7 +283,9 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
     final on = _status == s;
     return GestureDetector(
       onTap: () => setState(() => _status = s),
-      child: Container(
+      child: AnimatedContainer(
+        duration: Motion.fast,
+        curve: Motion.curve,
         padding: const EdgeInsets.symmetric(horizontal: 14),
         alignment: Alignment.center,
         decoration: BoxDecoration(
@@ -303,7 +313,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
     );
   }
 
-  Widget _statCard(String label, String value, Color color, IconData icon) {
+  Widget _statCard(String label, double value, Color color, IconData icon) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
@@ -324,7 +334,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
-                  child: Text(value, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color)),
+                  child: CountUp(value, format: (v) => _inr.format(v), style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800, color: color)),
                 ),
               ],
             ),
@@ -492,17 +502,17 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
         children: [
           Row(
             children: [
-              Expanded(child: _statCard('Received', _inr.format(received), AppColors.textPrimary, Icons.south_west)),
+              Expanded(child: _statCard('Received', received.toDouble(), AppColors.textPrimary, Icons.south_west)),
               const SizedBox(width: 10),
-              Expanded(child: _statCard('Claims', _inr.format(claims), AppColors.textPrimary, Icons.receipt_long_outlined)),
+              Expanded(child: _statCard('Claims', claims.toDouble(), AppColors.textPrimary, Icons.receipt_long_outlined)),
             ],
           ),
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(child: _statCard('Advance with staff', _inr.format(withStaff), AppColors.success, Icons.account_balance_wallet_outlined)),
+              Expanded(child: _statCard('Advance with staff', withStaff.toDouble(), AppColors.success, Icons.account_balance_wallet_outlined)),
               const SizedBox(width: 10),
-              Expanded(child: _statCard('Company to pay', _inr.format(toPay), AppColors.error, Icons.payments_outlined)),
+              Expanded(child: _statCard('Company to pay', toPay.toDouble(), AppColors.error, Icons.payments_outlined)),
             ],
           ),
           const SizedBox(height: 16),
@@ -645,7 +655,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
   Widget build(BuildContext context) {
     Widget body;
     if (_loading) {
-      body = const Center(child: CircularProgressIndicator(color: _kPrimaryBlue));
+      body = const SkeletonList();
     } else if (_error != null) {
       body = Center(
         child: Padding(
@@ -735,8 +745,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
           tabs: const [Tab(text: 'Claims'), Tab(text: 'Balance')],
         ),
       ),
-      body: body,
-      floatingActionButton: fab,
+      body: NotificationListener<UserScrollNotification>(onNotification: _fab.onScroll, child: body),
+      floatingActionButton: fab == null ? null : ScrollHideFab(controller: _fab, child: fab),
     );
   }
 }

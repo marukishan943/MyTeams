@@ -212,6 +212,9 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
+          borderRadius: BorderRadius.circular(12),
+          dropdownColor: Colors.white,
+          menuMaxHeight: 380,
           value: _staffList.contains(_staff) ? _staff : null,
           hint: const Text('Please Select'),
           isExpanded: true,
