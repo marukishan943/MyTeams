@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/services/crm_lists_service.dart';
 import '../../../../core/services/role_permission_service.dart';
@@ -445,7 +447,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
                         ],
                       ),
                       const SizedBox(height: 12),
-                      TextFormField(
+                      ShakeOnError(child: TextFormField(
                         controller: nameCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Customer Name *',
@@ -453,17 +455,17 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
                         ),
                         validator: (v) =>
                             v == null || v.trim().isEmpty ? 'Required' : null,
-                      ),
+                      )),
                       const SizedBox(height: 12),
-                      TextFormField(
+                      ShakeOnError(child: TextFormField(
                         controller: companyCtrl,
                         decoration: const InputDecoration(
                           labelText: 'Company Name',
                           border: OutlineInputBorder(),
                         ),
-                      ),
+                      )),
                       const SizedBox(height: 12),
-                      TextFormField(
+                      ShakeOnError(child: TextFormField(
                         controller: phoneCtrl,
                         keyboardType: TextInputType.phone,
                         decoration: const InputDecoration(
@@ -472,28 +474,28 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
                         ),
                         validator: (v) =>
                             v == null || v.trim().isEmpty ? 'Required' : null,
-                      ),
+                      )),
                       const SizedBox(height: 12),
                       Row(
                         children: [
                           Expanded(
-                            child: TextFormField(
+                            child: ShakeOnError(child: TextFormField(
                               controller: territoryCtrl,
                               decoration: const InputDecoration(
                                 labelText: 'Territory',
                                 border: OutlineInputBorder(),
                               ),
-                            ),
+                            )),
                           ),
                           const SizedBox(width: 12),
                           Expanded(
-                            child: TextFormField(
+                            child: ShakeOnError(child: TextFormField(
                               controller: cityCtrl,
                               decoration: const InputDecoration(
                                 labelText: 'City',
                                 border: OutlineInputBorder(),
                               ),
-                            ),
+                            )),
                           ),
                         ],
                       ),
@@ -509,7 +511,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
                           onPressed: isSubmitting
                               ? null
                               : () async {
-                                  if (formKey.currentState!.validate()) {
+                                  if (FormReveal.validate(formKey)) {
                                     setBState(() => isSubmitting = true);
                                     final messenger =
                                         ScaffoldMessenger.of(context);
@@ -555,7 +557,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
                                     } catch (e) {
                                       setBState(() => isSubmitting = false);
                                       messenger.showSnackBar(
-                                        SnackBar(
+                                        AppSnack.bar(
                                           content: Text('Failed to add: $e'),
                                           backgroundColor: Colors.red,
                                         ),
@@ -652,7 +654,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
     // 1. Validation
     if (_partyType == 'Customer' && _selectedCustomer == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        AppSnack.bar(
           content: Text('Please select a Customer'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
@@ -663,7 +665,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
 
     if (_partyType == 'Lead' && _selectedLead == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        AppSnack.bar(
           content: Text('Please select a Lead'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
@@ -674,7 +676,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
 
     if (_items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        AppSnack.bar(
           content: Text('Please add at least one item'),
           backgroundColor: Colors.red,
           behavior: SnackBarBehavior.floating,
@@ -685,13 +687,13 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
 
     if (_selectedStaff.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please select the Staff.'), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+          AppSnack.bar(content: Text('Please select the Staff.'), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
       return;
     }
     final extrasError = validateSalesExtras();
     if (extrasError != null) {
       ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(extrasError), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+          AppSnack.bar(content: Text(extrasError), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
       return;
     }
 
@@ -736,7 +738,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
         } catch (_) {}
 
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          AppSnack.bar(
             content: Text(
                 '${widget.isProforma ? 'Proforma Invoice' : 'Invoice'} $orderNumber created successfully!'),
             backgroundColor: const Color(0xFF2E7D32),
@@ -750,7 +752,7 @@ class _AddProformaInvoiceScreenState extends State<AddProformaInvoiceScreen> wit
       if (mounted) {
         setState(() => _isSaving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          AppSnack.bar(
             content: Text('Failed to save proforma invoice: $e'),
             backgroundColor: Colors.red,
             behavior: SnackBarBehavior.floating,

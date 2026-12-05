@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import '../../../../core/services/crm_lists_service.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -817,7 +818,7 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> with SalesDocFormMi
   void _saveInvoice() {
     if (_items.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        AppSnack.bar(
           content: Text('Please add at least one item'),
           backgroundColor: Colors.red,
         ),
@@ -827,12 +828,12 @@ class _AddInvoiceScreenState extends State<AddInvoiceScreen> with SalesDocFormMi
 
     if (_selectedStaff.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Please select the Staff.'), backgroundColor: Colors.red));
+          AppSnack.bar(content: Text('Please select the Staff.'), backgroundColor: Colors.red));
       return;
     }
     final extrasError = validateSalesExtras();
     if (extrasError != null) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(extrasError), backgroundColor: Colors.red));
+      ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(content: Text(extrasError), backgroundColor: Colors.red));
       return;
     }
 

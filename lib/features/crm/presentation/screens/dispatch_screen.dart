@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import '../../../../widgets/motion.dart';
 import '../../../../widgets/action_sheet.dart';
 import 'package:flutter/material.dart';
@@ -144,7 +145,7 @@ class _DispatchScreenState extends State<DispatchScreen> {
   void _toast(String m, {bool error = false}) {
     final s = ScaffoldMessenger.of(context);
     s.hideCurrentSnackBar();
-    s.showSnackBar(SnackBar(
+    s.showSnackBar(AppSnack.bar(
       content: Text(m),
       backgroundColor: error ? Colors.red : const Color(0xFF2E7D32),
       behavior: SnackBarBehavior.floating,

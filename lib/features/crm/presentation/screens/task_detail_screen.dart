@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
@@ -784,7 +785,7 @@ class _AddTaskLogScreenState extends State<AddTaskLogScreen> {
   void _saveLog() {
     if (_endTime == null || _noteController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please fill all required fields (*)')),
+        AppSnack.bar(content: Text('Please fill all required fields (*)')),
       );
       return;
     }

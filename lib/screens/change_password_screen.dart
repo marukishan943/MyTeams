@@ -1,3 +1,4 @@
+import '../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -48,7 +49,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
       listener: (context, state) {
         if (state is AuthChangePasswordSuccess) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
+            AppSnack.bar(
               content: Text('Password updated successfully!'),
               backgroundColor: AppColors.secondary,
             ),
@@ -56,7 +57,7 @@ class _ChangePasswordScreenState extends State<ChangePasswordScreen> {
           context.pop();
         } else if (state is AuthFailure) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.errorMessage),
               backgroundColor: AppColors.error,
             ),

@@ -1,3 +1,4 @@
+import '../../widgets/app_snack.dart';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -109,7 +110,7 @@ class ExpensePdfPreviewScreen extends StatelessWidget {
       await SharePlus.instance.share(ShareParams(files: [XFile(f.path, mimeType: 'application/pdf')], subject: title));
     } catch (e) {
       if (context.mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not share the PDF: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(content: Text('Could not share the PDF: $e')));
       }
     }
   }
@@ -164,7 +165,7 @@ Future<T?> runWithProgress<T>(BuildContext context, String label, Future<T> Func
   } catch (e) {
     if (context.mounted) {
       Navigator.of(context, rootNavigator: true).pop();
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(
         content: Text(e.toString().replaceFirst('Exception: ', '')),
         backgroundColor: Colors.red,
         behavior: SnackBarBehavior.floating,

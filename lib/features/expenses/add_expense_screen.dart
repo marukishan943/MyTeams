@@ -1,3 +1,5 @@
+import '../../widgets/motion.dart';
+import '../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
@@ -115,7 +117,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   }
 
   void _toast(String msg, {bool error = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(
       content: Text(msg),
       backgroundColor: error ? Colors.red : AppColors.success,
       behavior: SnackBarBehavior.floating,
@@ -123,7 +125,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
   }
 
   Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (!FormReveal.validate(_formKey)) return;
     if (_staff.trim().isEmpty) {
       _toast('Please select the Field Staff.', error: true);
       return;
@@ -347,13 +349,13 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         _label('Distance (Km)'),
-                        TextFormField(
+                        ShakeOnError(child: TextFormField(
                           controller: _unitsController,
                           keyboardType: const TextInputType.numberWithOptions(decimal: true),
                           inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
                           style: const TextStyle(fontSize: 15, color: Color(0xFF212121)),
                           decoration: _underline(hint: 'e.g. 24'),
-                        ),
+                        )),
                       ],
                     ),
                   ),
@@ -364,7 +366,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _label('Claim Amount', required: true),
-                      TextFormField(
+                      ShakeOnError(child: TextFormField(
                         controller: _amountController,
                         keyboardType: const TextInputType.numberWithOptions(decimal: true),
                         inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.]'))],
@@ -373,7 +375,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
                         validator: (v) => (double.tryParse((v ?? '').trim()) ?? 0) <= 0
                             ? 'Enter a valid amount'
                             : null,
-                      ),
+                      )),
                     ],
                   ),
                 ),
@@ -406,7 +408,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
             const SizedBox(height: 24),
 
             _label('Description / Trip Purpose'),
-            TextFormField(
+            ShakeOnError(child: TextFormField(
               controller: _noteController,
               minLines: 2,
               maxLines: 5,
@@ -414,7 +416,7 @@ class _AddExpenseScreenState extends State<AddExpenseScreen> {
               textCapitalization: TextCapitalization.sentences,
               style: const TextStyle(fontSize: 15, color: Color(0xFF212121)),
               decoration: _underline(hint: 'e.g. Visited the client for a demonstration'),
-            ),
+            )),
           ],
         ),
       ),

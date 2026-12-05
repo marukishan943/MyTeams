@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/app_snack.dart';
 import '../../data/services/bill_pdf_service.dart';
 import '../../../../widgets/action_sheet.dart';
 import 'package:flutter/material.dart';
@@ -140,7 +142,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
   void _toast(String m, {bool error = false}) {
     final s = ScaffoldMessenger.of(context);
     s.hideCurrentSnackBar();
-    s.showSnackBar(SnackBar(
+    s.showSnackBar(AppSnack.bar(
       content: Text(m),
       backgroundColor: error ? Colors.red : const Color(0xFF2E7D32),
       behavior: SnackBarBehavior.floating,
@@ -408,7 +410,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                       ),
                     ),
                     // Payment Status Pill (Unpaid / Paid)
-                    Column(
+                    // Paid / Unpaid cross-fades when a payment changes it
+                    StatusSwap(
+                      valueKey: isPaid,
+                      child: Column(
                       children: [
                         Container(
                           width: 32,
@@ -439,6 +444,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                           ),
                         ),
                       ],
+                    ),
                     ),
                   ],
                 ),
@@ -484,7 +490,10 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Container(
+                    // status badge cross-fades on Cancel / Re-Open / Convert
+                    StatusSwap(
+                      valueKey: _currentOrder.status,
+                      child: Container(
                       padding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 5),
                       decoration: BoxDecoration(
@@ -499,6 +508,7 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
                           color: _getStatusTextColor(_currentOrder.status),
                         ),
                       ),
+                    ),
                     ),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3.5),

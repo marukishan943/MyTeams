@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -145,7 +146,7 @@ class _SendMessageSheetState extends State<SendMessageSheet> {
   Future<void> _send() async {
     final messenger = ScaffoldMessenger.of(context);
     void warn(String m) =>
-        messenger.showSnackBar(SnackBar(content: Text(m), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
+        messenger.showSnackBar(AppSnack.bar(content: Text(m), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating));
     if (_wa) {
       if (widget.target.phone.trim().isEmpty) return warn('No phone number available for WhatsApp.');
       final ok = await WhatsAppTemplateHelper.openWhatsApp(phone: widget.target.phone, message: _body.text);

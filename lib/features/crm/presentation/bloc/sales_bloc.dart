@@ -108,19 +108,22 @@ class SalesBloc extends Bloc<SalesEvent, SalesState> {
         final ids = event is LoadSales
             ? <String>{for (final o in allOrders) ...[if (o.leadId.isNotEmpty) o.leadId, if (o.customerId.isNotEmpty) o.customerId]}.toList()
             : missing;
-        for (final table in ['leads', 'customers']) {
-          for (var i = 0; i < ids.length; i += 150) {
-            try {
-              final chunk = ids.sublist(i, i + 150 > ids.length ? ids.length : i + 150);
-              final res = await client.from(table).select('id, name, company').inFilter('id', chunk) as List<dynamic>;
-              for (final r in res) {
-                final name = r['name']?.toString() ?? '';
-                final company = r['company']?.toString() ?? '';
-                _cachedLeadNames[r['id'].toString()] = company.isNotEmpty && company != name ? '$name, $company' : name;
-              }
-            } catch (_) {}
-          }
-        }
+        // all name lookups at the same time (they were one after another, which made Sales open slowly)
+        await Future.wait([
+          for (final table in ['leads', 'customers'])
+            for (var i = 0; i < ids.length; i += 150)
+              () async {
+                try {
+                  final chunk = ids.sublist(i, i + 150 > ids.length ? ids.length : i + 150);
+                  final res = await client.from(table).select('id, name, company').inFilter('id', chunk) as List<dynamic>;
+                  for (final r in res) {
+                    final name = r['name']?.toString() ?? '';
+                    final company = r['company']?.toString() ?? '';
+                    _cachedLeadNames[r['id'].toString()] = company.isNotEmpty && company != name ? '$name, $company' : name;
+                  }
+                } catch (_) {}
+              }(),
+        ]);
       }
       // documents whose party could not be read still show the name saved on them
       for (final o in allOrders) {

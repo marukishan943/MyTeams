@@ -1,3 +1,4 @@
+import '../widgets/app_snack.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -60,7 +61,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           );
       _startTimer();
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        AppSnack.bar(
           content: Text('Verification code resent successfully.'),
           backgroundColor: AppColors.secondary,
         ),
@@ -78,7 +79,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           );
     } else {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
+        AppSnack.bar(
           content: Text('Please enter the full 6-digit verification code.'),
           backgroundColor: AppColors.error,
         ),
@@ -105,7 +106,7 @@ class _OtpVerificationScreenState extends State<OtpVerificationScreen> {
           context.push('/reset-password');
         } else if (state is AuthFailure) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.errorMessage),
               backgroundColor: AppColors.error,
             ),

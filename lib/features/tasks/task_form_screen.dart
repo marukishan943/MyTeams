@@ -1,3 +1,4 @@
+import '../../widgets/app_snack.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -172,7 +173,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
   }
 
   void _toast(String msg, {bool error = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(
       content: Text(msg),
       backgroundColor: error ? Colors.red : AppColors.success,
       behavior: SnackBarBehavior.floating,

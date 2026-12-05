@@ -1,3 +1,4 @@
+import '../../../../widgets/motion.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../../domain/entities/lead_order.dart';
@@ -82,7 +83,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
               // Amount *
               _buildLabel('Amount', required: true),
               const SizedBox(height: 6),
-              TextFormField(
+              ShakeOnError(child: TextFormField(
                 controller: _amountController,
                 keyboardType:
                     const TextInputType.numberWithOptions(decimal: true),
@@ -119,7 +120,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
                   }
                   return null;
                 },
-              ),
+              )),
               const SizedBox(height: 28),
 
               // Mode *
@@ -277,7 +278,7 @@ class _AddPaymentScreenState extends State<AddPaymentScreen> {
   }
 
   void _savePayment() {
-    if (!_formKey.currentState!.validate()) return;
+    if (!FormReveal.validate(_formKey)) return;
     setState(() => _isSaving = true);
 
     final now = DateTime.now();

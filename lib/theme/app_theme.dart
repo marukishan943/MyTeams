@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'app_colors.dart';
+import '../widgets/motion.dart';
 
 class AppTheme {
   AppTheme._();
@@ -16,9 +17,10 @@ class AppTheme {
         error: AppColors.error,
       ),
       scaffoldBackgroundColor: AppColors.background,
-      // one smooth screen change everywhere (new pages fade and slide in from the right)
+      // one quick screen change everywhere (new pages fade and slide in slightly from the right)
       pageTransitionsTheme: const PageTransitionsTheme(builders: {
-        TargetPlatform.android: FadeForwardsPageTransitionsBuilder(),
+        // short on purpose: taps wait until a screen change ends
+        TargetPlatform.android: QuickPageTransitionsBuilder(),
         TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
       }),
       

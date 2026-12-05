@@ -1,3 +1,4 @@
+import '../../../../widgets/motion.dart';
 import 'package:flutter/material.dart';
 import '../../domain/entities/lead_order.dart';
 import '../../../../core/services/inventory_service.dart';
@@ -163,7 +164,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
                 child: DropdownButtonHideUnderline(
-                  child: DropdownButtonFormField<String>(
+                  child: ShakeOnError(child: DropdownButtonFormField<String>(
                     borderRadius: BorderRadius.circular(12),
                     dropdownColor: Colors.white,
                     menuMaxHeight: 380,
@@ -212,7 +213,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                     onChanged: _pickProduct,
                     validator: (val) =>
                         val == null || val.isEmpty ? 'Please select a product' : null,
-                  ),
+                  )),
                 ),
               ),
               const SizedBox(height: 24),
@@ -220,7 +221,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
               // Rate *
               _buildLabel('Rate', required: true),
               const SizedBox(height: 4),
-              TextFormField(
+              ShakeOnError(child: TextFormField(
                 controller: _rateController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: const TextStyle(fontSize: 16, color: Color(0xFF212121)),
@@ -248,7 +249,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                   }
                   return null;
                 },
-              ),
+              )),
               if (_discountedRateText != null) ...[
                 const SizedBox(height: 6),
                 Text(
@@ -313,7 +314,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                         ),
                         SizedBox(
                           width: 100,
-                          child: TextFormField(
+                          child: ShakeOnError(child: TextFormField(
                             controller: _discountController,
                             keyboardType: const TextInputType.numberWithOptions(decimal: true),
                             textAlign: TextAlign.end,
@@ -324,7 +325,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                               border: InputBorder.none,
                               contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             ),
-                          ),
+                          )),
                         ),
                       ],
                     ),
@@ -336,7 +337,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
               // Quantity *
               _buildLabel('Quantity', required: true),
               const SizedBox(height: 4),
-              TextFormField(
+              ShakeOnError(child: TextFormField(
                 controller: _quantityController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: const TextStyle(fontSize: 16, color: Color(0xFF212121)),
@@ -364,13 +365,13 @@ class _AddItemScreenState extends State<AddItemScreen> {
                   }
                   return null;
                 },
-              ),
+              )),
               const SizedBox(height: 24),
 
               // Tax (%)
               _buildLabel('Tax (%)'),
               const SizedBox(height: 4),
-              TextFormField(
+              ShakeOnError(child: TextFormField(
                 controller: _taxController,
                 keyboardType: const TextInputType.numberWithOptions(decimal: true),
                 style: const TextStyle(fontSize: 16, color: Color(0xFF212121)),
@@ -388,7 +389,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                   ),
                   contentPadding: EdgeInsets.symmetric(vertical: 8),
                 ),
-              ),
+              )),
               const SizedBox(height: 28),
 
               // + Add Description
@@ -419,7 +420,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
               ),
               if (_showDescription) ...[
                 const SizedBox(height: 12),
-                TextFormField(
+                ShakeOnError(child: TextFormField(
                   controller: _descriptionController,
                   maxLines: 3,
                   style: const TextStyle(fontSize: 15),
@@ -437,7 +438,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
                     ),
                     contentPadding: const EdgeInsets.all(12),
                   ),
-                ),
+                )),
               ],
               const SizedBox(height: 100),
             ],
@@ -501,7 +502,7 @@ class _AddItemScreenState extends State<AddItemScreen> {
   }
 
   void _saveItem() {
-    if (!_formKey.currentState!.validate()) return;
+    if (!FormReveal.validate(_formKey)) return;
 
     final item = OrderItem(
       id: widget.existingItem?.id ??

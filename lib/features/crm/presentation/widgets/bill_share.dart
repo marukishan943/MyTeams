@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:printing/printing.dart';
@@ -140,7 +141,7 @@ class BillShare {
   static void _toast(BuildContext context, String msg, {bool error = false}) {
     final m = ScaffoldMessenger.of(context);
     m.hideCurrentSnackBar();
-    m.showSnackBar(SnackBar(
+    m.showSnackBar(AppSnack.bar(
       content: Text(msg),
       backgroundColor: error ? Colors.red : const Color(0xFF2E7D32),
       behavior: SnackBarBehavior.floating,

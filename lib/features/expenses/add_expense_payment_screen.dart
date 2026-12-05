@@ -1,3 +1,4 @@
+import '../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -85,7 +86,7 @@ class _AddExpensePaymentScreenState extends State<AddExpensePaymentScreen> {
   }
 
   void _toast(String msg, {bool error = false}) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+    ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(
       content: Text(msg),
       backgroundColor: error ? Colors.red : AppColors.success,
       behavior: SnackBarBehavior.floating,

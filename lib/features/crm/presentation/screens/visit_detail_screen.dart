@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../../../../widgets/app_dialogs.dart';
@@ -73,7 +74,7 @@ class _VisitDetailScreenState extends State<VisitDetailScreen> {
       if (mounted) {
         setState(() => _isSaving = false);
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to pick image: $e')),
+          AppSnack.bar(content: Text('Failed to pick image: $e')),
         );
       }
     }

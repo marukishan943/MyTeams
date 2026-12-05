@@ -1,3 +1,4 @@
+import '../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -59,7 +60,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ScaffoldMessenger.of(context)
               ..hideCurrentSnackBar()
               ..showSnackBar(
-                SnackBar(
+                AppSnack.bar(
                   content: Text(state.errorMessage),
                   backgroundColor: AppColors.error,
                   behavior: SnackBarBehavior.floating,

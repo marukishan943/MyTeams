@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import '../../../../widgets/motion.dart';
 import 'dart:async';
 
@@ -218,7 +219,7 @@ class _LeadsScreenState extends State<LeadsScreen>
         listener: (context, state) {
           if (state is LeadOperationSuccess) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
+              AppSnack.bar(
                 content: Text(state.message),
                 backgroundColor: const Color(0xFF2E7D32),
                 behavior: SnackBarBehavior.floating,
@@ -229,7 +230,7 @@ class _LeadsScreenState extends State<LeadsScreen>
             );
           } else if (state is LeadError) {
             ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
+              AppSnack.bar(
                 content: Text(state.message),
                 backgroundColor: Colors.red,
                 behavior: SnackBarBehavior.floating,

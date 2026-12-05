@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
@@ -529,7 +530,7 @@ class _AddVisitScreenState extends State<AddVisitScreen> {
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed to capture image: $e')),
+          AppSnack.bar(content: Text('Failed to capture image: $e')),
         );
       }
     }
@@ -647,7 +648,7 @@ class _AddVisitScreenState extends State<AddVisitScreen> {
 
     if (_selectedImages.isEmpty && (widget.visit == null || widget.visit!.images.isEmpty)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please attach at least one visit image')),
+        AppSnack.bar(content: Text('Please attach at least one visit image')),
       );
       return;
     }

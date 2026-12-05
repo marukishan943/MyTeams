@@ -1,3 +1,4 @@
+import '../../../../widgets/app_snack.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -82,7 +83,7 @@ Future<void> openSalesDocument(
     );
   } catch (e) {
     messenger.showSnackBar(
-      SnackBar(content: Text('Could not open detail: $e'), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating),
+      AppSnack.bar(content: Text('Could not open detail: $e'), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating),
     );
   }
 }

@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/rendering.dart';
 import 'package:intl/intl.dart';
 
@@ -276,6 +279,207 @@ class ScrollHideFab extends StatelessWidget {
           duration: Motion.reduced(context) ? Duration.zero : Motion.fast,
           child: IgnorePointer(ignoring: !show, child: child),
         ),
+      ),
+    );
+  }
+}
+
+/// Placeholder for a detail screen (header card, action circles, detail rows) that shimmers while loading.
+class SkeletonDetail extends StatefulWidget {
+  const SkeletonDetail({super.key});
+
+  @override
+  State<SkeletonDetail> createState() => _SkeletonDetailState();
+}
+
+class _SkeletonDetailState extends State<SkeletonDetail> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 1300));
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!Motion.reduced(context) && !_c.isAnimating) _c.repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  Widget _bar(double w, double h, {double r = 6}) => Container(
+        width: w,
+        height: h,
+        decoration: BoxDecoration(color: const Color(0xFFE5E7EB), borderRadius: BorderRadius.circular(r)),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final content = ListView(
+      physics: const NeverScrollableScrollPhysics(),
+      padding: const EdgeInsets.all(18),
+      children: [
+        Row(children: [
+          Expanded(child: _bar(double.infinity, 18)),
+          const SizedBox(width: 40),
+          _bar(90, 28, r: 8),
+        ]),
+        const SizedBox(height: 24),
+        _bar(220, 22),
+        const SizedBox(height: 10),
+        _bar(140, 14),
+        const SizedBox(height: 20),
+        Row(children: [for (var i = 0; i < 3; i++) ...[_bar(46, 46, r: 23), const SizedBox(width: 14)]]),
+        const SizedBox(height: 28),
+        for (var i = 0; i < 6; i++) ...[
+          Row(children: [
+            _bar(36, 36, r: 8),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                _bar(80, 11),
+                const SizedBox(height: 6),
+                FractionallySizedBox(widthFactor: i.isEven ? 0.7 : 0.5, child: _bar(double.infinity, 14)),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: 18),
+        ],
+      ],
+    );
+    return AnimatedBuilder(
+      animation: _c,
+      child: content,
+      builder: (_, child) {
+        final t = _c.value;
+        return ShaderMask(
+          blendMode: BlendMode.srcATop,
+          shaderCallback: (rect) => LinearGradient(
+            colors: const [Color(0xFFE5E7EB), Color(0xFFF8FAFC), Color(0xFFE5E7EB)],
+            stops: [(t - 0.3).clamp(0.0, 1.0), t, (t + 0.3).clamp(0.0, 1.0)],
+          ).createShader(rect),
+          child: child,
+        );
+      },
+    );
+  }
+}
+
+/// Cross-fades (with a slight scale) when [valueKey] changes — for status badges such as a lead's stage,
+/// Active / Inactive or Paid, so a change is visibly confirmed.
+class StatusSwap extends StatelessWidget {
+  final Object valueKey;
+  final Widget child;
+  const StatusSwap({super.key, required this.valueKey, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSwitcher(
+      duration: Motion.reduced(context) ? Duration.zero : Motion.normal,
+      switchInCurve: Motion.curve,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (c, a) => FadeTransition(
+        opacity: a,
+        child: ScaleTransition(scale: Tween(begin: 0.85, end: 1.0).animate(a), child: c),
+      ),
+      child: KeyedSubtree(key: ValueKey(valueKey), child: child),
+    );
+  }
+}
+
+/// Wrap a form field: when Save finds it empty / wrong, [FormReveal.validate] scrolls to it and it shakes.
+class ShakeOnError extends StatefulWidget {
+  final Widget child;
+  const ShakeOnError({super.key, required this.child});
+
+  @override
+  State<ShakeOnError> createState() => ShakeOnErrorState();
+}
+
+class ShakeOnErrorState extends State<ShakeOnError> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+
+  void shake() {
+    if (!Motion.reduced(context)) _c.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _c,
+      child: widget.child,
+      builder: (_, child) {
+        // three quick, fading side-to-side moves
+        final t = _c.value;
+        final dx = t == 0 || t == 1 ? 0.0 : 8 * (1 - t) * math.sin(t * 6 * math.pi);
+        return Transform.translate(offset: Offset(dx, 0), child: child);
+      },
+    );
+  }
+}
+
+/// Form save helper: validates; when something is missing it scrolls to the first wrong field, shakes it
+/// (when wrapped in [ShakeOnError]) and gives a short vibration.
+class FormReveal {
+  FormReveal._();
+
+  static bool validate(GlobalKey<FormState> key) {
+    final form = key.currentState;
+    if (form == null) return false;
+    if (form.validate()) return true;
+    Element? first;
+    void visit(Element e) {
+      if (first != null) return;
+      if (e is StatefulElement && e.state is FormFieldState && (e.state as FormFieldState).hasError) {
+        first = e;
+        return;
+      }
+      e.visitChildren(visit);
+    }
+
+    key.currentContext?.visitChildElements(visit);
+    HapticFeedback.mediumImpact();
+    final target = first;
+    if (target != null) {
+      Scrollable.ensureVisible(target, alignment: 0.25, duration: const Duration(milliseconds: 320), curve: Motion.curve);
+      target.findAncestorStateOfType<ShakeOnErrorState>()?.shake();
+    }
+    return false;
+  }
+}
+
+/// Screen change used app-wide: a quick fade with a small slide from the right (260 ms in, 200 ms back).
+/// Kept short on purpose — taps are ignored while a screen change is running, so a long one (the
+/// 800 ms "fade forwards") made the dashboard feel stuck right after going back.
+class QuickPageTransitionsBuilder extends PageTransitionsBuilder {
+  const QuickPageTransitionsBuilder();
+
+  @override
+  Duration get transitionDuration => const Duration(milliseconds: 260);
+
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 200);
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) {
+    final a = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic, reverseCurve: Curves.easeInCubic);
+    return FadeTransition(
+      opacity: a,
+      child: SlideTransition(
+        position: Tween(begin: const Offset(0.06, 0), end: Offset.zero).animate(a),
+        child: child,
       ),
     );
   }

@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/app_snack.dart';
 import '../../../../core/services/role_permission_service.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -286,7 +288,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message), backgroundColor: Colors.red));
+    ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(content: Text(message), backgroundColor: Colors.red));
   }
 
   // ─── Step Indicator ────────────────────────────────────────────────
@@ -859,7 +861,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
       }
     } catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Failed to capture image: $e')));
+        ScaffoldMessenger.of(context).showSnackBar(AppSnack.bar(content: Text('Failed to capture image: $e')));
       }
     }
   }
@@ -888,7 +890,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
     int maxLines = 1,
     bool capitalize = false,
   }) {
-    return TextFormField(
+    return ShakeOnError(child: TextFormField(
       controller: controller,
       keyboardType: maxLines > 1 ? TextInputType.multiline : keyboardType,
       textCapitalization: capitalize ? TextCapitalization.characters : TextCapitalization.none,
@@ -907,7 +909,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
         focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: _kPrimaryBlue, width: 2)),
         contentPadding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
       ),
-    );
+    ));
   }
 
   Widget _buildDropdown({
@@ -1003,7 +1005,7 @@ class _AddLeadScreenState extends State<AddLeadScreen> {
 
   // ─── Actions ───────────────────────────────────────────────────────
   void _goToNextStep() {
-    if (_formKey.currentState?.validate() ?? false) {
+    if (FormReveal.validate(_formKey)) {
       setState(() => _currentStep = 1);
     }
   }

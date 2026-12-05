@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/app_snack.dart';
 import '../../../../widgets/action_sheet.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -160,13 +162,13 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
       } catch (_) {}
       detailBloc.add(RefreshCustomerDetail(customer.id));
       sl<CustomerBloc>().add(const RefreshCustomers());
-      messenger.showSnackBar(SnackBar(
+      messenger.showSnackBar(AppSnack.bar(
         content: Text('Customer marked as $next.'),
         backgroundColor: const Color(0xFF2E7D32),
         behavior: SnackBarBehavior.floating,
       ));
     } catch (e) {
-      messenger.showSnackBar(SnackBar(
+      messenger.showSnackBar(AppSnack.bar(
         content: const Text('Failed to update customer status.'),
         backgroundColor: Colors.red.shade700,
         behavior: SnackBarBehavior.floating,
@@ -227,7 +229,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open this link'), behavior: SnackBarBehavior.floating),
+        AppSnack.bar(content: Text('Could not open this link'), behavior: SnackBarBehavior.floating),
       );
     }
   }
@@ -351,7 +353,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
       listener: (context, state) {
         if (state is CustomerDetailOperationSuccess) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.message),
               backgroundColor: const Color(0xFF2E7D32),
               behavior: SnackBarBehavior.floating,
@@ -360,7 +362,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
           );
         } else if (state is CustomerDetailError) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.message),
               backgroundColor: Colors.red.shade700,
               behavior: SnackBarBehavior.floating,
@@ -583,7 +585,10 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                     ),
                     // web: Active / Inactive badge
                     const SizedBox(width: 6),
-                    Container(
+                    // Active / Inactive cross-fades when it changes
+                    StatusSwap(
+                      valueKey: customer.status,
+                      child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                       decoration: BoxDecoration(
                         color: customer.status == 'Inactive' ? const Color(0xFFFFF1F2) : const Color(0xFFECFDF5),
@@ -597,6 +602,7 @@ class _CustomerDetailViewState extends State<_CustomerDetailView>
                           color: customer.status == 'Inactive' ? const Color(0xFFBE123C) : const Color(0xFF047857),
                         ),
                       ),
+                    ),
                     ),
                   ],
                 ),

@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/app_snack.dart';
 import '../../../../core/services/role_permission_service.dart';
 import 'package:flutter/material.dart';
 import '../bloc/lead_event.dart';
@@ -52,6 +54,8 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
   int _tasksVersion = 0;
   /// the company's custom lead fields (web Settings → Custom Fields), shown under Lead Details like the web
   List<CustomFieldDef> _leadFields = const [];
+  /// last loaded lead: shown while it reloads after a change, instead of a blank loading screen
+  LeadDetailLoaded? _last;
 
   @override
   void initState() {
@@ -88,7 +92,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
             return;
           }
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.message),
               backgroundColor: const Color(0xFF2E7D32),
               behavior: SnackBarBehavior.floating,
@@ -103,7 +107,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
               .add(LoadLeadDetail(widget.leadId));
         } else if (state is LeadDetailError) {
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.message),
               backgroundColor: Colors.red,
               behavior: SnackBarBehavior.floating,
@@ -112,6 +116,9 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
         }
       },
       builder: (context, state) {
+        if ((state is LeadDetailLoading || state is LeadDetailInitial) && _last != null) {
+          return _buildScaffold(context, _last!);
+        }
         if (state is LeadDetailLoading || state is LeadDetailInitial) {
           return Scaffold(
             appBar: AppBar(
@@ -126,13 +133,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                 style: TextStyle(color: Colors.white),
               ),
             ),
-            body: const Center(
-              child: CircularProgressIndicator(color: _kPrimaryBlue),
-            ),
+            body: const SkeletonDetail(),
           );
         }
 
         if (state is LeadDetailLoaded) {
+          _last = state;
           return _buildScaffold(context, state);
         }
 
@@ -234,7 +240,10 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
           ],
         ),
       ),
-      body: TabBarView(
+      // details fade in once they are loaded
+      body: FadeSlideIn(
+        offset: 8,
+        child: TabBarView(
         controller: _tabController,
         children: [
           _buildLeadTab(context, state),
@@ -243,6 +252,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
           _buildTasksTab(context, state),
           _buildSalesTab(context, state),
         ],
+      ),
       ),
       floatingActionButton: _buildFAB(context, state),
     );
@@ -481,7 +491,10 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                     // Stage badge
                     GestureDetector(
                       onTap: () => _showStageSelector(context, lead),
-                      child: Container(
+                      // the stage badge cross-fades when the stage changes
+                      child: StatusSwap(
+                        valueKey: lead.stageCode,
+                        child: Container(
                         padding: EdgeInsets.symmetric(
                           horizontal: isSmall ? 10 : 16,
                           vertical: 6,
@@ -501,6 +514,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
                             ),
                           ),
                         ),
+                      ),
                       ),
                     ),
                     const SizedBox(height: 10),
@@ -801,7 +815,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
     final ok = await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((_) => false);
     if (!ok && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Could not open this link'), behavior: SnackBarBehavior.floating),
+        AppSnack.bar(content: Text('Could not open this link'), behavior: SnackBarBehavior.floating),
       );
     }
   }
@@ -814,7 +828,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Could not open attachment.'), behavior: SnackBarBehavior.floating),
+          AppSnack.bar(content: Text('Could not open attachment.'), behavior: SnackBarBehavior.floating),
         );
       }
     }
@@ -1747,12 +1761,12 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
       final number = await LeadConversionService.convert(lead.id);
       bloc.add(LoadLeadDetail(lead.id));
       bloc.leadBloc.add(const LoadLeads());
-      messenger.showSnackBar(SnackBar(
+      messenger.showSnackBar(AppSnack.bar(
         content: Text('Lead #${lead.leadNumber} converted to customer #$number.'),
         backgroundColor: const Color(0xFF2E7D32),
       ));
     } catch (e) {
-      messenger.showSnackBar(SnackBar(
+      messenger.showSnackBar(AppSnack.bar(
         content: Text(e.toString().replaceFirst('Exception: ', '')),
         backgroundColor: Colors.red,
       ));
@@ -1761,7 +1775,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
 
   void _showShareOptions(BuildContext context, Lead lead) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Share feature coming soon')),
+      AppSnack.bar(content: Text('Share feature coming soon')),
     );
   }
 
@@ -1836,7 +1850,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
     if (cleanPhone.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
+          AppSnack.bar(
             content: Text('No phone number provided for this lead'),
             behavior: SnackBarBehavior.floating,
           ),
@@ -1855,7 +1869,7 @@ class _LeadDetailScreenState extends State<LeadDetailScreen>
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
+          AppSnack.bar(
             content: Text('Could not open phone dialer: $e'),
             behavior: SnackBarBehavior.floating,
           ),

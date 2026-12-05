@@ -1,3 +1,5 @@
+import '../../../../widgets/motion.dart';
+import '../../../../widgets/app_snack.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -184,7 +186,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
 
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating),
+      AppSnack.bar(content: Text(message), backgroundColor: Colors.red, behavior: SnackBarBehavior.floating),
     );
   }
 
@@ -234,7 +236,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
   }
 
   Future<void> _saveCustomer() async {
-    if (!(_formKey.currentState?.validate() ?? false)) return;
+    if (!FormReveal.validate(_formKey)) return;
 
     final existing = widget.existing;
     final id = _idController.text.trim();
@@ -316,7 +318,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         if (state is CustomerOperationSuccess) {
           _isSaving = false;
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
+            AppSnack.bar(
               content: Text(state.message),
               backgroundColor: const Color(0xFF2E7D32),
               behavior: SnackBarBehavior.floating,
@@ -545,7 +547,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
     String? Function(String?)? validator,
     bool capitalize = false,
   }) {
-    return TextFormField(
+    return ShakeOnError(child: TextFormField(
       controller: controller,
       keyboardType: keyboardType,
       inputFormatters: inputFormatters,
@@ -563,7 +565,7 @@ class _AddCustomerScreenState extends State<AddCustomerScreen> {
         enabledBorder: const UnderlineInputBorder(borderSide: BorderSide(color: Color(0xFFD6D6D6))),
         focusedBorder: const UnderlineInputBorder(borderSide: BorderSide(color: _kPrimaryBlue, width: 2)),
       ),
-    );
+    ));
   }
 
   Widget _buildBoxedDropdown({
