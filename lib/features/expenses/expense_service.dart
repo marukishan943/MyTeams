@@ -13,6 +13,8 @@ class Expense {
   final double units;
   final double amount;
   final double approvedAmount;
+  /// approved_amount is filled in (web: `approved_amount != null`)
+  final bool hasApprovedAmount;
   final DateTime? date;
   /// Pending / Approved / Rejected
   final String status;
@@ -33,6 +35,7 @@ class Expense {
     this.units = 0,
     required this.amount,
     this.approvedAmount = 0,
+    this.hasApprovedAmount = false,
     this.date,
     this.status = 'Pending',
     this.note = '',
@@ -63,6 +66,7 @@ class Expense {
       units: _num(j['units']),
       amount: _num(j['amount']),
       approvedAmount: _num(j['approved_amount']),
+      hasApprovedAmount: j['approved_amount'] != null,
       date: DateTime.tryParse((j['date'] ?? '').toString()),
       status: (j['status'] ?? 'Pending').toString(),
       note: (j['note'] ?? '').toString(),
@@ -101,6 +105,7 @@ class ExpensePayment {
   final String mode;
   final String reference;
   final String note;
+  final DateTime? createdAt;
 
   const ExpensePayment({
     required this.id,
@@ -111,6 +116,7 @@ class ExpensePayment {
     this.mode = 'Cash',
     this.reference = '',
     this.note = '',
+    this.createdAt,
   });
 
   factory ExpensePayment.fromJson(Map<String, dynamic> j) => ExpensePayment(
@@ -122,6 +128,7 @@ class ExpensePayment {
         mode: (j['mode'] ?? 'Cash').toString(),
         reference: (j['reference'] ?? '').toString(),
         note: (j['note'] ?? '').toString(),
+        createdAt: DateTime.tryParse((j['created_at'] ?? '').toString()),
       );
 }
 

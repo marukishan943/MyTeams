@@ -6,6 +6,8 @@ import '../../theme/app_colors.dart';
 import 'add_expense_payment_screen.dart';
 import 'add_expense_screen.dart';
 import 'expense_detail_screen.dart';
+import 'expense_ledger.dart';
+import 'expense_report.dart';
 import 'expense_service.dart';
 
 const Color _kPrimaryBlue = AppColors.primary;
@@ -699,6 +701,28 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
         leading: IconButton(icon: const Icon(Icons.arrow_back, color: Colors.white), onPressed: () => Navigator.pop(context)),
         title: const Text('Expenses', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: 18)),
         actions: [
+          // web: Ledger · Download Report
+          IconButton(
+            tooltip: 'Ledger',
+            icon: const Icon(Icons.menu_book_outlined, color: Colors.white),
+            onPressed: _loading
+                ? null
+                : () => Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                        builder: (_) => ExpenseLedgerScreen(
+                          expenses: _expenses,
+                          payments: _payments,
+                          currentUserName: _perms.userName,
+                        ),
+                      ),
+                    ),
+          ),
+          IconButton(
+            tooltip: 'Download Report',
+            icon: const Icon(Icons.picture_as_pdf_outlined, color: Colors.white),
+            onPressed: _loading ? null : () => ExpenseReportSheet.show(context, _expenses, _payments),
+          ),
           IconButton(icon: const Icon(Icons.refresh, color: Colors.white), onPressed: _load),
         ],
         bottom: TabBar(

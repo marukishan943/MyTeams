@@ -198,6 +198,12 @@ class BillPdfService {
   static pw.ThemeData? _theme;
   static bool _rupeeOk = false;
 
+  /// the PDF fonts (Noto Sans, so ₹ prints) for other reports, e.g. the expense ledger / report
+  static Future<pw.ThemeData> pdfTheme() => _loadTheme();
+
+  /// false when the fonts could not be downloaded: print "Rs." instead of ₹
+  static bool get rupeeOk => _rupeeOk;
+
   static Future<pw.ThemeData> _loadTheme() async {
     if (_theme != null) return _theme!;
     try {
