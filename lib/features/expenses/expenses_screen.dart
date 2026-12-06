@@ -33,6 +33,8 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
   List<Expense> _expenses = [];
   List<ExpensePayment> _payments = [];
   bool _loading = true;
+  /// any load running (first one or a refresh): shows the thin line at the top
+  bool _busy = true;
   String? _error;
   String _status = 'All';
   String _category = 'All';
@@ -60,6 +62,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
   Future<void> _load() async {
     setState(() {
       _loading = _expenses.isEmpty;
+      _busy = true;
       _error = null;
     });
     try {
@@ -69,11 +72,13 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
         _expenses = results[0] as List<Expense>;
         _payments = results[1] as List<ExpensePayment>;
         _loading = false;
+        _busy = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
+        _busy = false;
         _error = 'Could not load expenses. $e';
       });
     }
@@ -205,7 +210,12 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
               ),
             ),
           ),
-          if (list.isEmpty)
+          if (_loading)
+            const SliverFillRemaining(
+              hasScrollBody: false,
+              child: PageLoader(label: 'Loading expenses…'),
+            )
+          else if (list.isEmpty)
             const SliverFillRemaining(
               hasScrollBody: false,
               child: Center(
@@ -304,7 +314,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
                 color: on ? Colors.white24 : const Color(0xFFF1F5F9),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Text('$n',
+              child: CountUp(n,
                   style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: on ? Colors.white : AppColors.textSecondary)),
             ),
           ],
@@ -654,9 +664,7 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
   @override
   Widget build(BuildContext context) {
     Widget body;
-    if (_loading) {
-      body = const SkeletonList();
-    } else if (_error != null) {
+    if (_error != null && !_loading) {
       body = Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -677,8 +685,10 @@ class _ExpensesScreenState extends State<ExpensesScreen> with SingleTickerProvid
         ),
       );
     } else {
-      body = TabBarView(controller: _tabs, children: [_claimsTab(), _balanceTab()]);
+      // while loading: the page as it will look, counts at 0 (they count up when the data arrives), loader in the middle
+      body = TabBarView(controller: _tabs, children: [_claimsTab(), _loading ? const PageLoader(label: 'Loading balances…') : _balanceTab()]);
     }
+    body = Column(children: [LoadingLine(loading: _busy && !_loading), Expanded(child: body)]);
 
     Widget? fab;
     if (!_loading && _error == null) {

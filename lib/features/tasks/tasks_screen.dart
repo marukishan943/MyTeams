@@ -23,6 +23,8 @@ class _TasksScreenState extends State<TasksScreen> {
   List<CrmTask> _tasks = [];
   TaskSettings _settings = const TaskSettings();
   bool _loading = true;
+  /// any load running (first one or a refresh): shows the thin line at the top
+  bool _busy = true;
   String? _error;
 
   String _tab = 'today';
@@ -61,6 +63,7 @@ class _TasksScreenState extends State<TasksScreen> {
   Future<void> _load() async {
     setState(() {
       _loading = _tasks.isEmpty;
+      _busy = true;
       _error = null;
     });
     try {
@@ -83,11 +86,13 @@ class _TasksScreenState extends State<TasksScreen> {
         _settings = s;
         _tasks = tasks;
         _loading = false;
+        _busy = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _loading = false;
+        _busy = false;
         _error = 'Tasks could not be loaded. $e';
       });
     }
@@ -352,6 +357,11 @@ class _TasksScreenState extends State<TasksScreen> {
         actions: [
           IconButton(icon: const Icon(Icons.refresh, color: Colors.white), tooltip: 'Refresh', onPressed: _load),
         ],
+        // thin line while a refresh runs (the first load shows the loader in the middle)
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(2),
+          child: Container(color: Colors.white, alignment: Alignment.topCenter, height: 2, child: LoadingLine(loading: _busy && !_loading, color: kTaskBlue)),
+        ),
       ),
       body: NotificationListener<UserScrollNotification>(
         onNotification: _fab.onScroll,
@@ -460,9 +470,8 @@ class _TasksScreenState extends State<TasksScreen> {
               ),
             if (_loading)
               const SliverFillRemaining(
-                // the placeholder list scrolls itself, so it fills what is left
-                hasScrollBody: true,
-                child: SkeletonList(count: 5),
+                hasScrollBody: false,
+                child: PageLoader(label: 'Loading tasks…', color: kTaskBlue),
               )
             else if (rows.isEmpty)
               SliverFillRemaining(

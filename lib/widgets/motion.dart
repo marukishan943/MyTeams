@@ -484,3 +484,55 @@ class QuickPageTransitionsBuilder extends PageTransitionsBuilder {
     );
   }
 }
+
+/// A thin moving line at the top of a page while its data loads; it folds away when loading ends.
+class LoadingLine extends StatelessWidget {
+  final bool loading;
+  final Color color;
+  const LoadingLine({super.key, required this.loading, this.color = const Color(0xFF3949AB)});
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedSize(
+      duration: Motion.fast,
+      curve: Motion.curve,
+      alignment: Alignment.topCenter,
+      child: loading
+          ? LinearProgressIndicator(minHeight: 2, color: color, backgroundColor: color.withValues(alpha: 0.15))
+          : const SizedBox(width: double.infinity),
+    );
+  }
+}
+
+/// Centred circular loader for a page whose data is not ready yet, with a short grey label under it.
+/// It fades in, and the page replaces it as soon as the data has loaded.
+class PageLoader extends StatelessWidget {
+  final String label;
+  final Color color;
+  const PageLoader({super.key, this.label = 'Loading…', this.color = const Color(0xFF3949AB)});
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: FadeSlideIn(
+        offset: 0,
+        duration: Motion.normal,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 52,
+            height: 52,
+            padding: const EdgeInsets.all(13),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: color.withValues(alpha: 0.18), blurRadius: 16, offset: const Offset(0, 4))],
+            ),
+            child: CircularProgressIndicator(strokeWidth: 2.6, strokeCap: StrokeCap.round, color: color),
+          ),
+          const SizedBox(height: 14),
+          Text(label, style: const TextStyle(fontSize: 13.5, color: Color(0xFF64748B), fontWeight: FontWeight.w500)),
+        ]),
+      ),
+    );
+  }
+}

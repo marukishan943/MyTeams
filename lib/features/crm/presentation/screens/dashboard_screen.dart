@@ -12,6 +12,7 @@ import '../../../auth/presentation/bloc/auth_event.dart';
 import '../../../tasks/crm_task_service.dart';
 import '../../data/services/dispatch_service.dart';
 import 'add_proforma_invoice_screen.dart';
+import '../bloc/sales_bloc.dart';
 import '../../../../widgets/motion.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -1101,6 +1102,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
       destructive: true,
     );
     if (!ok || !context.mounted) return;
+    // the next person to sign in on this phone must not see this user's customer names
+    SalesBloc.clearCache();
     context.read<AuthBloc>().add(AuthSignOutRequested());
     context.go('/login');
   }
