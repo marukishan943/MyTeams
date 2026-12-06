@@ -13,6 +13,7 @@ import '../../../tasks/crm_task_service.dart';
 import '../../data/services/dispatch_service.dart';
 import 'add_proforma_invoice_screen.dart';
 import '../bloc/sales_bloc.dart';
+import '../../../../core/services/notification_service.dart';
 import '../../../../widgets/motion.dart';
 
 const Color _kPrimaryBlue = Color(0xFF3949AB);
@@ -130,6 +131,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // slow / no network: show what is known
     }
     if (mounted && !_ready) setState(() => _ready = true);
+    // reminders: ask once for permission, plan them from my tasks, open the screen of a tapped notification
+    final n = NotificationService.instance;
+    if (n.enabled.value) await n.askPermission();
+    n.sync();
+    n.openPendingIfAny();
   }
 
   Future<void> _loadModuleVisibility() async {
@@ -1005,6 +1011,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     _showCustomizeModulesBottomSheet();
                   },
                 ),
+                // notifications on this phone: on = reminders before tasks / follow-ups are due, off = none
+                ValueListenableBuilder<bool>(
+                  valueListenable: NotificationService.instance.enabled,
+                  builder: (context, on, _) => Container(
+                    margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                    child: ListTile(
+                      dense: true,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+                      leading: Icon(on ? Icons.notifications_active_outlined : Icons.notifications_off_outlined,
+                          color: const Color(0xFF616161), size: 22),
+                      title: const Text('Notifications',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: Color(0xFF212121))),
+                      trailing: Transform.scale(
+                        scale: 0.85,
+                        child: Switch(
+                          value: on,
+                          activeColor: _kPrimaryBlue,
+                          onChanged: NotificationService.instance.setEnabled,
+                        ),
+                      ),
+                      onTap: () => NotificationService.instance.setEnabled(!on),
+                    ),
+                  ),
+                ),
                 _buildDrawerTile(
                     icon: Icons.lock_reset_outlined,
                     title: 'Change Password',
@@ -1104,6 +1134,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     if (!ok || !context.mounted) return;
     // the next person to sign in on this phone must not see this user's customer names
     SalesBloc.clearCache();
+    NotificationService.instance.clear();
     context.read<AuthBloc>().add(AuthSignOutRequested());
     context.go('/login');
   }

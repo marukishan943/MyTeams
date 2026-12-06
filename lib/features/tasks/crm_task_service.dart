@@ -1,3 +1,4 @@
+import '../../core/services/notification_service.dart';
 import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -296,6 +297,9 @@ class CrmTaskService {
   static String get me => RolePermissionService.instance.userName;
   static String get _now => DateTime.now().toUtc().toIso8601String();
 
+  /// tasks changed: the phone's reminders are planned again
+  static void _changed() => NotificationService.instance.syncSoon();
+
   static const _base =
       'id,lead_id,customer_id,title,type,priority,assigned_to,assigned_by,due_at,status,completed_at,completed_by,created_at,notes,'
       'auto_stage,auto_step,auto_total,auto_cycle';
@@ -406,6 +410,7 @@ class CrmTaskService {
         'auto_cycle': autoCycle,
       },
     }).select(_withRelated).single();
+    _changed();
     return CrmTask.fromJson(row);
   }
 
@@ -431,6 +436,7 @@ class CrmTaskService {
       patch['notes'] = notes.map((n) => n.toJson()).toList();
     }
     await _db.from('crm_tasks').update(patch).eq('id', t.id);
+    _changed();
     return t.copyWith(status: 'done', completedAt: now, completedBy: me, notes: notes);
   }
 
@@ -442,6 +448,7 @@ class CrmTaskService {
       patch['notes'] = notes.map((n) => n.toJson()).toList();
     }
     await _db.from('crm_tasks').update(patch).eq('id', t.id);
+    _changed();
     return t.copyWith(dueAt: due, notes: notes);
   }
 
@@ -449,6 +456,7 @@ class CrmTaskService {
     await _db
         .from('crm_tasks')
         .update({'status': 'pending', 'completed_at': null, 'completed_by': null, 'updated_at': _now}).eq('id', t.id);
+    _changed();
     return t.copyWith(status: 'pending', clearCompleted: true);
   }
 
@@ -474,11 +482,13 @@ class CrmTaskService {
       await FollowupEngine.logLeadEvent(
           t.leadId!, 'Task edited by $me: ${t.title}${changes.isNotEmpty ? ' (${changes.join(', ')})' : ''}');
     }
+    _changed();
     return t.copyWith(title: title, type: type, priority: priority, assignedTo: assignedTo, dueAt: dueAt);
   }
 
   static Future<void> delete(String id) async {
     await _db.from('crm_tasks').delete().eq('id', id);
+    _changed();
   }
 
   /// automatic follow-ups of a lead that are still waiting are replaced (kept as "cancelled" history)
@@ -490,6 +500,7 @@ class CrmTaskService {
         .eq('status', 'pending')
         .not('auto_stage', 'is', null)
         .select('id') as List<dynamic>;
+    _changed();
     return rows.length;
   }
 
@@ -501,6 +512,7 @@ class CrmTaskService {
         .eq('lead_id', leadId)
         .eq('status', 'pending')
         .not('auto_stage', 'is', null);
+    _changed();
   }
 
   /// pending automatic follow-ups whose lead is no longer in the stage they were made for
@@ -512,6 +524,7 @@ class CrmTaskService {
         .inFilter('id', ids)
         .eq('status', 'pending')
         .not('auto_stage', 'is', null);
+    _changed();
   }
 
   // ── who may do what (same rules as the web) ──
