@@ -145,9 +145,14 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
 1. Drop points with accuracy worse than 50 m.
 2. Drop mocked points.
 3. Drop "jumps" — impossible speed between two points (> 150 km/h).
-4. Ignore jitter — moves under `track_min_move_m` while standing still.
-5. Sum straight-line (haversine) distances × **road factor** (setting, default 1.05; points every 100 m already follow the road).
-6. Save `km_total`; if TA is on, create/refresh a *Pending* expense: category `Travel`, amount = km × `ta_rates[vehicle]`, description "Auto: 42.6 km by Bike on 12 Dec", `attendance_id` set. Admin approves/edits in the existing Expenses screen.
+4. Ignore jitter — a move must be bigger than the two points' GPS errors together; while standing still
+   ("still here" points, or slower than ~1 km/h) it must be ≥ 150 m, so hours indoors add no phantom km.
+5. Drop "spikes" — one reading that jumps > 250 m away and straight back.
+6. Sum straight-line (haversine) distances × **road factor** (setting, default 1.05; points every 100 m already follow the road).
+   The map line is drawn only through the points that were counted, so map = km.
+   Phone clock wrong by > 2 min → the server corrects the point times (logged as `clock_wrong`).
+   (Proven in the R&D: `geo_rnd/supabase/geo_rnd_schema.sql` → `geo_clean_points`, 16 automatic tests in `geo_rnd/supabase/tests/`.)
+7. Save `km_total`; if TA is on, create/refresh a *Pending* expense: category `Travel`, amount = km × `ta_rates[vehicle]`, description "Auto: 42.6 km by Bike on 12 Dec", `attendance_id` set. Admin approves/edits in the existing Expenses screen.
 
 Later option (paid, only if needed): snap to roads with Google Roads API for exact road km.
 

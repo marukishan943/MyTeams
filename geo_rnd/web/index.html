@@ -191,25 +191,39 @@ async function loadRoute() {
   for (const s of data) {
     const a = s.attendance, P = s.points.filter((p) => !p.mock);
     km += +(a.km_total || 0); kmRaw += +(a.km_raw || 0); mocks += s.points.length - P.length; events.push(...s.events);
-    // route line, dashed red where a gap > 15 min
+    // tracking gaps: > 15 min with no point at all (a "still here" point comes every 10 min)
+    const gapList = [];
     for (let i = 1; i < P.length; i++) {
-      const gap = (new Date(P[i].t) - new Date(P[i - 1].t)) / 60000 > 15;
-      if (gap) gaps++;
-      L.polyline([[P[i - 1].lat, P[i - 1].lng], [P[i].lat, P[i].lng]], gap ? { color: '#c62828', dashArray: '6 8', weight: 3 } : { color: '#3949ab', weight: 4 }).addTo(layer);
+      if ((new Date(P[i].t) - new Date(P[i - 1].t)) / 60000 > 15) { gaps++; gapList.push([new Date(P[i - 1].t), new Date(P[i].t)]); }
     }
-    P.forEach((p) => { all.push([p.lat, p.lng]); if (p.late_s != null) late.push(p.late_s); if (p.acc > 50) L.circleMarker([p.lat, p.lng], { radius: 3, color: '#ef6c00' }).bindTooltip(`±${Math.round(p.acc)} m`).addTo(layer); });
-    s.points.filter((p) => p.mock).forEach((p) => L.circleMarker([p.lat, p.lng], { radius: 6, color: '#c62828' }).bindTooltip('FAKE GPS ' + fmtT(p.t)).addTo(layer));
+    // route line ONLY through the points the km was calculated on (used), so the line = the km.
+    // Dashed red where a tracking gap falls inside the piece (the real road there is unknown).
+    const U = s.points.filter((p) => p.used);
+    for (let i = 1; i < U.length; i++) {
+      const t0 = new Date(U[i - 1].t), t1 = new Date(U[i].t);
+      const gap = gapList.some(([g0, g1]) => g0 >= t0 && g1 <= t1);
+      L.polyline([[U[i - 1].lat, U[i - 1].lng], [U[i].lat, U[i].lng]], gap ? { color: '#c62828', dashArray: '6 8', weight: 3 } : { color: '#3949ab', weight: 4 }).addTo(layer);
+    }
+    // points that were left out of the km, with the reason (not_moved is normal, so not drawn)
+    const WHY = { low_accuracy: 'weak signal', jump: 'impossible jump (too fast)', spike: 'GPS spike (jumped away and back)' };
+    P.forEach((p) => {
+      all.push([p.lat, p.lng]); if (p.late_s != null) late.push(p.late_s);
+      if (WHY[p.why]) L.circleMarker([p.lat, p.lng], { radius: 4, color: '#ef6c00' }).bindTooltip(`Not counted: ${WHY[p.why]} · ${fmtT(p.t)} · ±${Math.round(p.acc || 0)} m`).addTo(layer);
+    });
+    s.points.filter((p) => p.mock).forEach((p) => L.circleMarker([p.lat, p.lng], { radius: 6, color: '#c62828' }).bindTooltip('FAKE GPS – not counted · ' + fmtT(p.t)).addTo(layer));
+    // stops are found on the trustworthy positions only (a spike must not split a stop)
+    const S = P.filter((p) => p.used || p.why === 'not_moved');
     if (a.in_lat) L.marker([a.in_lat, a.in_lng]).bindPopup(`<b>Punch in</b> ${fmtT(a.in_at)} · ±${Math.round(a.in_accuracy_m || 0)} m${a.in_status === 'mock' ? '<br><b style="color:#c62828">FAKE GPS</b>' : ''}`).addTo(layer);
     if (a.out_lat) L.marker([a.out_lat, a.out_lng]).bindPopup(`<b>Punch out</b> ${fmtT(a.out_at)}${a.out_auto ? ' (auto)' : ''}${a.out_mocked ? '<br><b style="color:#c62828">FAKE GPS</b>' : ''}`).addTo(layer);
     // stops: stayed within 100 m for 10+ minutes
     let i = 0;
-    while (i < P.length) {
+    while (i < S.length) {
       let j = i;
-      while (j + 1 < P.length && dist([P[i].lat, P[i].lng], [P[j + 1].lat, P[j + 1].lng]) < 100) j++;
-      const mins = (new Date(P[j].t) - new Date(P[i].t)) / 60000;
+      while (j + 1 < S.length && dist([S[i].lat, S[i].lng], [S[j + 1].lat, S[j + 1].lng]) < 150) j++;
+      const mins = (new Date(S[j].t) - new Date(S[i].t)) / 60000;
       if (mins >= 10) {
-        L.circleMarker([P[i].lat, P[i].lng], { radius: 10, color: '#6a1b9a', fillOpacity: .3 }).bindTooltip(`Stop ${fmtT(P[i].t)}–${fmtT(P[j].t)} (${Math.round(mins)} min)`).addTo(layer);
-        stopsHtml += `<tr><td>Stop</td><td>${fmtT(P[i].t)} – ${fmtT(P[j].t)}</td><td>${Math.round(mins)} min</td><td><a target="_blank" href="https://www.google.com/maps?q=${P[i].lat},${P[i].lng}">map</a></td></tr>`;
+        L.circleMarker([S[i].lat, S[i].lng], { radius: 10, color: '#6a1b9a', fillOpacity: .3 }).bindTooltip(`Stop ${fmtT(S[i].t)}–${fmtT(S[j].t)} (${Math.round(mins)} min)`).addTo(layer);
+        stopsHtml += `<tr><td>Stop</td><td>${fmtT(S[i].t)} – ${fmtT(S[j].t)}</td><td>${Math.round(mins)} min</td><td><a target="_blank" href="https://www.google.com/maps?q=${S[i].lat},${S[i].lng}">map</a></td></tr>`;
       }
       i = j + 1;
     }
@@ -217,7 +231,8 @@ async function loadRoute() {
   if (all.length) map.fitBounds(all, { padding: [40, 40] });
   const avgLate = late.length ? Math.round(late.reduce((x, y) => x + y, 0) / late.length / 60) : 0;
   $('stats').innerHTML = data.length ? [
-    ['Km (cleaned)', km.toFixed(2)], ['Km raw', kmRaw.toFixed(2)], ['Points', all.length], ['Gaps >15 min', gaps], ['Fake GPS points', mocks],
+    ['Km (cleaned)', km.toFixed(2)], ['Km raw', kmRaw.toFixed(2)], ['Points', all.length],
+    ['Counted in km', data.reduce((n, s) => n + s.points.filter((p) => p.used).length, 0)], ['Gaps >15 min', gaps], ['Fake GPS points', mocks],
     ['Events', events.length], ['Avg upload delay', avgLate + ' min'], ['Sessions', data.length]].map(([k, v]) => `<div><span class="muted">${k}</span><b>${v}</b></div>`).join('')
     : '<span class="muted">No duty on this day.</span>';
   const ev = events.map((e) => `<tr><td>Event</td><td>${fmtT(e.t)}</td><td>${esc(e.kind)}</td><td class="muted">${esc(JSON.stringify(e.detail))}</td></tr>`).join('');

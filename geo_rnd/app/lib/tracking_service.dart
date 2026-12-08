@@ -15,12 +15,16 @@ class TrackKeys {
   static const anon = 'geo.anon';
   static const intervalS = 'geo.interval_s';
   static const minMoveM = 'geo.min_move_m';
+  static const maxAccM = 'geo.max_acc_m';
 }
 
 /// Messages app → service.
 class TrackCmd {
   static const flush = 'flush';
 }
+
+/// Reply service → app after a flush (all waiting points sent, or no internet).
+const flushDoneKey = 'flush_done';
 
 /// Points are saved every ~100 m of movement (setting track_min_move_m). While standing still,
 /// one point every 10 minutes is saved so "not moving" can be told apart from "tracking stopped" (a gap).
@@ -61,12 +65,14 @@ Future<ServiceRequestResult> startTracking({
   required String anonKey,
   required int intervalS,
   required int minMoveM,
+  required int maxAccM,
 }) async {
   await FlutterForegroundTask.saveData(key: TrackKeys.token, value: token);
   await FlutterForegroundTask.saveData(key: TrackKeys.url, value: url);
   await FlutterForegroundTask.saveData(key: TrackKeys.anon, value: anonKey);
   await FlutterForegroundTask.saveData(key: TrackKeys.intervalS, value: intervalS);
   await FlutterForegroundTask.saveData(key: TrackKeys.minMoveM, value: minMoveM);
+  await FlutterForegroundTask.saveData(key: TrackKeys.maxAccM, value: maxAccM);
   initForegroundTask(intervalS: intervalS);
   if (await FlutterForegroundTask.isRunningService) {
     return FlutterForegroundTask.restartService();
@@ -154,14 +160,25 @@ class TrackingHandler extends TaskHandler {
   String _url = '';
   String _anon = '';
   int _minMoveM = 100;
+  int _maxAccM = 50;
   final _battery = Battery();
 
   bool _busy = false;
+  bool _uploading = false;
   bool _gpsOff = false;
   bool _permLost = false;
   DateTime? _lastMockEvent;
   DateTime? _lastFailEvent;
-  Position? _lastSaved;
+
+  /// Last ACCURATE saved reading: the 100 m is measured from here (weak readings never move it).
+  Position? _anchor;
+
+  /// When the last point (any kind) was saved – drives the 10-min "still here" point.
+  DateTime _lastSavedAt = DateTime.now();
+
+  /// Phone clock minus server clock in seconds, from the last upload (null = not known yet).
+  int? _clockOffsetS;
+
   DateTime _lastUpload = DateTime.fromMillisecondsSinceEpoch(0);
   StreamSubscription<Position>? _stream;
 
@@ -169,6 +186,7 @@ class TrackingHandler extends TaskHandler {
   String _lastFixText = '–';
   String _lastUploadText = '–';
   String? _km;
+  int _weak = 0;
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
@@ -176,6 +194,7 @@ class TrackingHandler extends TaskHandler {
     _url = await FlutterForegroundTask.getData<String>(key: TrackKeys.url) ?? '';
     _anon = await FlutterForegroundTask.getData<String>(key: TrackKeys.anon) ?? '';
     _minMoveM = await FlutterForegroundTask.getData<int>(key: TrackKeys.minMoveM) ?? 100;
+    _maxAccM = await FlutterForegroundTask.getData<int>(key: TrackKeys.maxAccM) ?? 50;
     _queue = await PointQueue.open();
     if (_token == null) {
       // punched out meanwhile: send anything left over, then stop
@@ -184,6 +203,8 @@ class TrackingHandler extends TaskHandler {
       return;
     }
     await _event(starter == TaskStarter.system ? 'reboot' : 'service_start', {'starter': starter.name});
+    // send at once: learns whether the phone clock is right and empties any old queue
+    await _upload(force: true, alwaysCall: true);
     await _tick(timestamp);
   }
 
@@ -196,7 +217,11 @@ class TrackingHandler extends TaskHandler {
   @override
   void onReceiveData(Object data) {
     if (data == TrackCmd.flush) {
-      _upload(force: true).then((_) => _report());
+      _upload(force: true).then((_) async {
+        await _report();
+        final waiting = await _queue?.count() ?? 0;
+        FlutterForegroundTask.sendDataToMain({flushDoneKey: true, 'waiting': waiting});
+      });
     }
   }
 
@@ -225,7 +250,7 @@ class TrackingHandler extends TaskHandler {
         distanceFilter: _minMoveM, // a new location only after moving this many metres
         intervalDuration: const Duration(seconds: 5), // never faster than every 5 s
       ),
-    ).listen(_onPosition, onError: (Object e) {
+    ).listen((pos) => _onPosition(pos), onError: (Object e) {
       // GPS turned off / permission removed: the next regular check reports it and restarts the stream
       _stream?.cancel();
       _stream = null;
@@ -238,20 +263,35 @@ class TrackingHandler extends TaskHandler {
     _stream = null;
   }
 
+  /// An old cached location (Android may hand one out first). Only judged when the phone clock is
+  /// known to be right – with a wrong clock the fix time cannot be compared, so the reading is kept.
+  bool _isStale(Position pos) {
+    final off = _clockOffsetS;
+    if (off == null || off.abs() > 60) return false;
+    return DateTime.now().difference(pos.timestamp).inSeconds > 90;
+  }
+
   Future<void> _onPosition(Position pos) async {
     if (_token == null || _queue == null) return;
-    final last = _lastSaved;
-    if (last != null) {
+    if (_isStale(pos)) return;
+    final good = pos.accuracy <= _maxAccM;
+    final a = _anchor;
+    if (good && a != null) {
       // the phone's distance filter is approximate; ignore clearly smaller moves
-      final moved = Geolocator.distanceBetween(last.latitude, last.longitude, pos.latitude, pos.longitude);
+      final moved = Geolocator.distanceBetween(a.latitude, a.longitude, pos.latitude, pos.longitude);
       if (moved < _minMoveM * 0.8) return;
     }
-    await _save(pos, 'moved');
+    // weak readings are kept (shown on the map as weak) but never move the 100 m reference
+    await _save(pos, 'move', good ? 'moved' : 'weak GPS ±${pos.accuracy.round()} m');
     await _upload();
     await _report();
   }
 
-  Future<void> _save(Position pos, String why) async {
+  /// [src]: 'move' (phone reported a ~100 m move) or 'still' (10-min "still here").
+  /// The point time is when the phone RECEIVED the reading (phone clock); the server corrects
+  /// a wrong phone clock at upload. The fix's own timestamp is not used: on some phones it is
+  /// satellite time, on others phone time, so it cannot be compared reliably.
+  Future<void> _save(Position pos, String src, String label) async {
     final now = DateTime.now();
     if (pos.isMocked &&
         (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
@@ -263,16 +303,22 @@ class TrackingHandler extends TaskHandler {
       bat = await _battery.batteryLevel;
     } catch (_) {}
     await _queue!.addPoint(_token!, {
-      't': pos.timestamp.toUtc().toIso8601String(),
+      't': now.toUtc().toIso8601String(),
       'lat': pos.latitude,
       'lng': pos.longitude,
       'acc': double.parse(pos.accuracy.toStringAsFixed(1)),
-      'spd': double.parse(pos.speed.toStringAsFixed(2)),
+      'spd': pos.speed.isFinite && pos.speed >= 0 ? double.parse(pos.speed.toStringAsFixed(2)) : 0,
       'bat': bat,
       'mock': pos.isMocked,
+      'src': src,
     });
-    _lastSaved = pos;
-    _lastFixText = '${_hm(pos.timestamp)} · ±${pos.accuracy.round()} m · $why';
+    _lastSavedAt = now;
+    if (pos.accuracy <= _maxAccM) {
+      _anchor = pos;
+    } else {
+      _weak++;
+    }
+    _lastFixText = '${_hm(now)} · ±${pos.accuracy.round()} m · $label';
   }
 
   Future<void> _tick(DateTime now) async {
@@ -306,14 +352,16 @@ class TrackingHandler extends TaskHandler {
       // 3. make sure the 100 m stream is running
       _startStream();
 
-      // 4. standing still: save one "still here" point every 10 minutes (shows the phone is working)
-      final last = _lastSaved;
-      if (last == null || DateTime.now().difference(last.timestamp) >= _heartbeat) {
+      // 4. nothing saved for 10 minutes (standing still): save one "still here" point
+      if (DateTime.now().difference(_lastSavedAt) >= _heartbeat) {
         try {
           final pos = await Geolocator.getCurrentPosition(
             locationSettings: AndroidSettings(accuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 40)),
           );
-          await _save(pos, last == null ? 'start' : 'still here');
+          // the 100 m stream may have saved a point while we waited – then this one is not needed
+          if (DateTime.now().difference(_lastSavedAt) >= _heartbeat && !_isStale(pos)) {
+            await _save(pos, 'still', 'still here');
+          }
         } catch (e) {
           if (_lastFailEvent == null || now.difference(_lastFailEvent!) > const Duration(minutes: 10)) {
             _lastFailEvent = now;
@@ -332,15 +380,24 @@ class TrackingHandler extends TaskHandler {
   }
 
   /// Sends waiting points/events. Returns quietly on network errors (they stay queued).
-  Future<void> _upload({bool force = false}) async {
+  /// [alwaysCall]: call the server even with nothing waiting (to learn the clock offset).
+  Future<void> _upload({bool force = false, bool alwaysCall = false}) async {
     final q = _queue;
-    if (q == null || _url.isEmpty) return;
+    if (q == null || _url.isEmpty || _uploading) return;
     final waiting = await q.count();
-    if (waiting == 0) return;
+    if (waiting == 0 && !alwaysCall) return;
     if (!force && waiting < _uploadBatch && DateTime.now().difference(_lastUpload) < _uploadEvery) return;
+    _uploading = true;
+    try {
+      await _uploadRounds(q, alwaysCall);
+    } finally {
+      _uploading = false;
+    }
+  }
 
+  Future<void> _uploadRounds(PointQueue q, bool alwaysCall) async {
     for (var round = 0; round < 10; round++) {
-      final token = await q.nextToken();
+      final token = await q.nextToken() ?? (alwaysCall && round == 0 ? _token : null);
       if (token == null) break;
       final pts = await q.take('points', token, 500);
       final evs = await q.take('events', token, 100);
@@ -357,6 +414,7 @@ class TrackingHandler extends TaskHandler {
                 'p_token': token,
                 'p_points': pts.map((r) => jsonDecode(r['body'] as String)).toList(),
                 'p_events': evs.map((r) => jsonDecode(r['body'] as String)).toList(),
+                'p_device_now': DateTime.now().toUtc().toIso8601String(),
               }),
             )
             .timeout(const Duration(seconds: 30));
@@ -378,6 +436,8 @@ class TrackingHandler extends TaskHandler {
         }
         await q.delete('points', pts.map((r) => r['id'] as int).toList());
         await q.delete('events', evs.map((r) => r['id'] as int).toList());
+        final off = body['clock_offset_s'];
+        if (off is num) _clockOffsetS = -off.round(); // server sends server-minus-phone
         _lastUpload = DateTime.now();
         _lastUploadText = '${_hm(_lastUpload)} · ${pts.length} pts';
         if (token == _token) {
@@ -394,6 +454,7 @@ class TrackingHandler extends TaskHandler {
         _lastUploadText = 'no internet – kept on phone (${_hm(DateTime.now())})';
         return;
       }
+      if (pts.isEmpty && evs.isEmpty) break; // clock check only
     }
   }
 
@@ -409,6 +470,8 @@ class TrackingHandler extends TaskHandler {
       'waiting': waiting,
       'km': _km,
       'gps_off': _gpsOff,
+      'weak': _weak,
+      'clock_off_s': _clockOffsetS,
     });
   }
 

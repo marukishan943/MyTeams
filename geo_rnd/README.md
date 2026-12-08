@@ -41,25 +41,58 @@ Open `geo_rnd/web/index.html` in Chrome (double-click), or drag the `web` folder
 Enter the TEST project URL + anon key once, sign in with the admin account.
 
 ## 4. How it works
-- **Punch In / Punch Out work from anywhere – no geofence, no offices.** The app waits for a good GPS fix
-  (≤ 30 m, max 20 s) and records time + location. Fake GPS is flagged for the admin (never blocked).
+- **Punch In / Punch Out work from anywhere – no geofence, no offices.** The app waits for a good, **fresh** GPS fix
+  (≤ 30 m, max 20 s; an old cached location from before is not used) and records time + location.
+  Fake GPS is flagged for the admin (never blocked).
 - **Tracking**: a foreground service ("MyTeams – on duty" notification) saves a point **every 100 m of movement**
   (the phone's location service reports each 100 m; setting `track_min_move_m`). While standing still it saves one
   "still here" point every 10 min. A regular check (every 2 min) watches GPS on/off and permission and uploads.
   Points go into a phone database first and upload every 5 min / 20 points → **works offline**.
 - The service uploads with a **per-day token**, not the login, so it keeps working with the app closed.
 - **Events** recorded: GPS off/on, fake GPS, permission removed, no fix, phone restart, service start/stop.
-- **Punch Out**: sends waiting points, saves last location, server calculates km.
-- **Km**: ignores points worse than 50 m accuracy, fake GPS, movements < 50 m (standing jitter) and impossible jumps (> 150 km/h); straight lines × road correction (setting, default 1.05 – tune it against the odometer).
+- **Punch Out**: first sends the points waiting on the phone (waits up to 20 s for that), then saves the last
+  location; the server calculates km. Points that could not be sent (no internet) are sent later and the km is updated.
 - **Only "While using the app" location permission** is needed – no "Allow all the time".
 
-Tested here (local Postgres): security rules (staff can't see others, anon can only upload with a token), punch in/out from anywhere, fake-GPS flag, no-location refused, auto punch-out, offline re-send without double counting, and km on simulated drives: 5 km with a point every 100 m → **5.25 km (5.00 × 1.05, exact)**; 7.7 km with jitter, a bad-accuracy point, a jump and a fake-GPS point → **8.06 km (exact)**.
+### How the km is kept accurate
+The km is calculated **on the server** from the saved points (`geo_clean_points` decides which points count,
+`geo_calc_km` adds them up). A point is **not counted** when:
+
+| Reason (`why`) | Meaning |
+|---|---|
+| `fake_gps` | the phone said the location was faked |
+| `low_accuracy` | worse than `max_accuracy_m` (default 50 m) |
+| `not_moved` | closer to the last counted point than the two GPS errors together – sitting still / GPS wobble. While the person is still (10-min "still here" points, or slower than about 1 km/h with no speed) a move must be **≥ 150 m** to count, so an hour indoors doesn't add phantom km |
+| `jump` | would need more than 150 km/h |
+| `spike` | jumped far (> 250 m) and came straight back – one bad GPS reading |
+
+Counted pieces are straight lines × road correction (`road_factor`, default 1.05 – tune it against the odometer).
+The maps (web "Day route" and app "My day") draw the line **only through counted points**, so the line you see is
+exactly the route the km was calculated on. Skipped points are shown as small orange dots with the reason.
+
+Other accuracy guards:
+- **Wrong phone clock**: the phone sends its own time with every upload; if it is off by more than 2 min the server
+  corrects all point times and logs a `clock_wrong` event (otherwise every point would be refused).
+- **Weak readings don't move the 100 m start point** – only accurate points do, so the next 100 m is measured from a real position.
+- **Old cached readings** (Android can hand these out) are skipped by the tracking service.
+- Duplicate and out-of-order uploads (bad network) are stored once and sorted by time.
+
+### Automatic tests
+`supabase/tests/` runs the database on a **local** Postgres (never on Supabase) and checks the km on 16 simulated days:
+straight ride, square loop, 6 h sitting with indoor wobble, GPS spikes while sitting and riding, weak readings, fake GPS,
+phone clock 15 min fast, duplicate + out-of-order upload, walk, highway, ride/sit/ride, late upload after punch-out,
+map line = km, raw km sane.
+```bash
+PGHOST=/var/run/postgresql ./geo_rnd/supabase/tests/run_tests.sh     # → ALL ACCURACY TESTS PASSED
+```
 Not tested yet: real phones (this is what the R&D is for).
 
 ## 5. Test checklist (fill one row per phone)
 | Test | How | Record |
 |------|-----|--------|
 | Normal day | Punch in, work, punch out | km vs bike/car odometer, gaps, upload delay |
+| Sitting indoors | Punch in, stay in office 3 h, punch out | km should be 0.0 (or very close) |
+| Known route | Ride a route whose km you know (Google Maps) | difference % → adjust `road_factor` |
 | Battery | Full charge, duty 8 h, point every 100 m | battery % used (target < 10 %) |
 | Screen off | Phone in pocket 2 h | any gaps > 15 min? |
 | App swiped away | Remove app from recent apps | does the notification stay? points continue? |

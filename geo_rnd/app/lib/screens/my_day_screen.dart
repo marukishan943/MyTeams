@@ -45,27 +45,40 @@ class _MyDayScreenState extends State<MyDayScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final points = <LatLng>[];
+    final points = <LatLng>[]; // every point (for the map frame)
+    final lines = <List<LatLng>>[]; // one line per duty session, ONLY through points counted in the km
+    final skipped = <LatLng>[]; // weak signal / jump / spike / fake GPS – not counted
     final punches = <LatLng>[];
-    var km = 0.0, kmRaw = 0.0, count = 0, gaps = 0, mocks = 0, events = 0;
+    var km = 0.0, kmRaw = 0.0, count = 0, used = 0, gaps = 0, mocks = 0, events = 0;
     for (final s in _sessions) {
       final a = Map<String, dynamic>.from(s['attendance'] as Map);
       km += (a['km_total'] as num?)?.toDouble() ?? 0;
       kmRaw += (a['km_raw'] as num?)?.toDouble() ?? 0;
       events += (s['events'] as List).length;
+      final line = <LatLng>[];
       DateTime? prev;
       for (final raw in (s['points'] as List)) {
         final pt = Map<String, dynamic>.from(raw as Map);
         final ll = LatLng((pt['lat'] as num).toDouble(), (pt['lng'] as num).toDouble());
         points.add(ll);
+        count++;
         if (pt['src'] == 'punch') punches.add(ll);
-        if (pt['mock'] == true) mocks++;
+        if (pt['used'] == true) {
+          line.add(ll);
+          used++;
+        } else if (pt['why'] != null && pt['why'] != 'not_moved') {
+          skipped.add(ll);
+        }
+        if (pt['mock'] == true) {
+          mocks++;
+          continue; // fake points don't count for gaps either
+        }
         final t = DateTime.parse(pt['t'] as String);
-        // heartbeat is every 10 min, so > 15 min without a point = tracking gap
+        // a "still here" point comes every 10 min, so > 15 min without any point = tracking gap
         if (prev != null && t.difference(prev).inMinutes > 15) gaps++;
         prev = t;
-        count++;
       }
+      if (line.length > 1) lines.add(line);
     }
 
     return Scaffold(
@@ -100,7 +113,7 @@ class _MyDayScreenState extends State<MyDayScreen> {
                     child: Wrap(spacing: 16, runSpacing: 4, children: [
                       Text('Km: ${km.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold)),
                       Text('Raw km: ${kmRaw.toStringAsFixed(2)}'),
-                      Text('Points: $count'),
+                      Text('Points: $count ($used counted)'),
                       Text('Gaps: $gaps'),
                       Text('Fake GPS: $mocks'),
                       Text('Events: $events'),
@@ -123,7 +136,11 @@ class _MyDayScreenState extends State<MyDayScreen> {
                                 userAgentPackageName: 'com.myteams.geo_rnd',
                               ),
                               PolylineLayer(polylines: [
-                                Polyline(points: points, strokeWidth: 4, color: const Color(0xFF3949AB)),
+                                for (final l in lines) Polyline(points: l, strokeWidth: 4, color: const Color(0xFF3949AB)),
+                              ]),
+                              CircleLayer(circles: [
+                                for (final p in skipped)
+                                  CircleMarker(point: p, radius: 4, color: const Color(0x55EF6C00), borderColor: const Color(0xFFEF6C00), borderStrokeWidth: 1),
                               ]),
                               MarkerLayer(markers: [
                                 for (final p in punches)

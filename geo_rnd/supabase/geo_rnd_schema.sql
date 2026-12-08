@@ -123,11 +123,13 @@ CREATE TABLE IF NOT EXISTS public.geo_points (
     speed_mps     real,
     battery_pct   smallint,
     is_mocked     boolean NOT NULL DEFAULT false,
-    source        text NOT NULL DEFAULT 'track' CHECK (source IN ('track', 'punch')),
+    source        text NOT NULL DEFAULT 'track',   -- track = phone reported a ~100 m move | still = 10-min "still here" | punch
     received_at   timestamptz NOT NULL DEFAULT now(),
     UNIQUE (attendance_id, recorded_at)
 );
 CREATE INDEX IF NOT EXISTS geo_points_user_time ON public.geo_points (user_id, recorded_at);
+ALTER TABLE public.geo_points DROP CONSTRAINT IF EXISTS geo_points_source_check;
+ALTER TABLE public.geo_points ADD CONSTRAINT geo_points_source_check CHECK (source IN ('track', 'still', 'punch'));
 ALTER TABLE public.geo_points ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "read self or admin" ON public.geo_points;
 CREATE POLICY "read self or admin" ON public.geo_points FOR SELECT TO authenticated
@@ -148,51 +150,112 @@ CREATE POLICY "read self or admin" ON public.geo_events FOR SELECT TO authentica
     USING (user_id = auth.uid() OR public.is_admin());
 
 -- ---------- 5. Helpers ----------------------------------------------------------------
--- straight-line distance in metres (haversine)
+-- straight-line distance in metres (haversine). STRICT: a missing coordinate gives NULL
+-- (without it least() would ignore the NULL and return half the Earth).
 CREATE OR REPLACE FUNCTION public.geo_dist_m(lat1 float8, lng1 float8, lat2 float8, lng2 float8)
-RETURNS float8 LANGUAGE sql IMMUTABLE AS $$
+RETURNS float8 LANGUAGE sql IMMUTABLE STRICT AS $$
     SELECT 2 * 6371000 * asin(least(1, sqrt(
         power(sin(radians(lat2 - lat1) / 2), 2)
         + cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2))));
 $$;
 
--- cleaned km for one duty session; stores km_total (x road_factor), km_raw, points_used
+-- Decides, for every point of one duty session, whether it counts for km and the map line.
+-- ONE place for the rules, so the km and the route drawn on the map always agree.
+--   used = true  : point is on the route; seg_m = metres from the previous used point
+--   used = false : reason = fake_gps | low_accuracy | not_moved | jump | spike
+-- Rules:
+--   * fake GPS and readings less accurate than max_accuracy_m are never used
+--   * not_moved: closer to the last used point than the two readings' combined accuracy
+--     (min 40 m). For readings taken while STILL – a 10-min "still here" point, a punch, or a
+--     "move" slower than 0.3 m/s with no GPS speed – at least 150 m (and 2x combined accuracy).
+--     This removes indoor GPS wobble while sitting at a customer.
+--   * jump: faster than 150 km/h from the last used point
+--   * spike: one reading far away (> 250 m) after which the phone is back near where it was
+CREATE OR REPLACE FUNCTION public.geo_clean_points(p_attendance uuid)
+RETURNS TABLE (point_id bigint, used boolean, reason text, seg_m float8)
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    s geo_settings;
+    ids bigint[]; lats float8[]; lngs float8[]; accs float8[]; ts timestamptz[]; mocks boolean[];
+    spds float8[]; srcs text[];
+    v_still boolean;
+    n int; i int; j int;
+    a int;                 -- index of the last used point (anchor)
+    d float8; dt float8; thr float8; d_next float8; d_back float8;
+    v_base float8;
+BEGIN
+    SELECT * INTO s FROM geo_settings WHERE geo_settings.id = 1;
+    v_base := least(s.track_min_move_m, 50) * 0.8;
+    SELECT array_agg(p.id ORDER BY p.recorded_at, p.id), array_agg(p.lat ORDER BY p.recorded_at, p.id),
+           array_agg(p.lng ORDER BY p.recorded_at, p.id), array_agg(p.accuracy_m ORDER BY p.recorded_at, p.id),
+           array_agg(p.recorded_at ORDER BY p.recorded_at, p.id), array_agg(p.is_mocked ORDER BY p.recorded_at, p.id),
+           array_agg(p.speed_mps ORDER BY p.recorded_at, p.id), array_agg(p.source ORDER BY p.recorded_at, p.id)
+      INTO ids, lats, lngs, accs, ts, mocks, spds, srcs
+      FROM geo_points p WHERE p.attendance_id = p_attendance;
+    n := coalesce(array_length(ids, 1), 0);
+
+    FOR i IN 1 .. n LOOP
+        point_id := ids[i]; seg_m := 0; used := false; reason := NULL;
+        IF mocks[i] THEN
+            reason := 'fake_gps';
+        ELSIF accs[i] IS NOT NULL AND accs[i] > s.max_accuracy_m THEN
+            reason := 'low_accuracy';
+        ELSIF a IS NULL THEN
+            used := true; a := i;                                   -- first good point
+        ELSE
+            d   := geo_dist_m(lats[a], lngs[a], lats[i], lngs[i]);
+            dt  := extract(epoch FROM ts[i] - ts[a]);
+            thr := greatest(v_base, coalesce(accs[a], 0) + coalesce(accs[i], 0));
+            v_still := srcs[i] IN ('still', 'punch')
+                       OR (dt > 0 AND d / dt < 0.3 AND coalesce(spds[i], 0) < 0.5);
+            IF v_still THEN
+                thr := greatest(thr, 150, 2 * (coalesce(accs[a], 0) + coalesce(accs[i], 0)));
+            END IF;
+            IF d < thr THEN
+                reason := 'not_moved';
+            ELSIF dt <= 0 OR d / dt > 41.7 THEN
+                reason := 'jump';
+            ELSE
+                -- next good reading, to recognise a lone spike
+                j := i + 1;
+                WHILE j <= n AND (mocks[j] OR (accs[j] IS NOT NULL AND accs[j] > s.max_accuracy_m)) LOOP j := j + 1; END LOOP;
+                IF d > 250 AND j <= n THEN
+                    d_next := geo_dist_m(lats[i], lngs[i], lats[j], lngs[j]);
+                    d_back := geo_dist_m(lats[a], lngs[a], lats[j], lngs[j]);
+                    IF d_next > 250 AND d_back < 0.3 * least(d, d_next) THEN
+                        reason := 'spike';
+                    END IF;
+                END IF;
+                IF reason IS NULL THEN
+                    used := true; seg_m := d; a := i;
+                END IF;
+            END IF;
+        END IF;
+        RETURN NEXT;
+    END LOOP;
+END $$;
+
+-- km for one duty session = sum of used segments x road_factor; also km_raw (every non-fake
+-- reading joined up, for comparison) and points_used
 CREATE OR REPLACE FUNCTION public.geo_calc_km(p_attendance uuid)
 RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     s geo_settings;
-    p record;
-    a_lat float8; a_lng float8; a_t timestamptz;   -- anchor = last accepted point
-    r_lat float8; r_lng float8;                     -- previous raw point
-    d float8; dt float8;
-    total float8 := 0; raw float8 := 0; used int := 0;
+    v_total float8; v_used int; v_raw float8;
 BEGIN
     SELECT * INTO s FROM geo_settings WHERE id = 1;
-    FOR p IN
-        SELECT lat, lng, recorded_at FROM geo_points
-         WHERE attendance_id = p_attendance AND NOT is_mocked
-           AND (accuracy_m IS NULL OR accuracy_m <= s.max_accuracy_m)
-         ORDER BY recorded_at
-    LOOP
-        IF r_lat IS NOT NULL THEN raw := raw + geo_dist_m(r_lat, r_lng, p.lat, p.lng); END IF;
-        r_lat := p.lat; r_lng := p.lng;
-        IF a_lat IS NULL THEN
-            a_lat := p.lat; a_lng := p.lng; a_t := p.recorded_at; used := 1;
-            CONTINUE;
-        END IF;
-        d  := geo_dist_m(a_lat, a_lng, p.lat, p.lng);
-        dt := extract(epoch FROM p.recorded_at - a_t);
-        CONTINUE WHEN d < least(s.track_min_move_m, 50) * 0.8;  -- standing still / GPS jitter
-        CONTINUE WHEN dt > 0 AND d / dt > 41.7;          -- > 150 km/h = impossible jump
-        total := total + d;
-        a_lat := p.lat; a_lng := p.lng; a_t := p.recorded_at; used := used + 1;
-    END LOOP;
+    SELECT coalesce(sum(c.seg_m), 0), count(*) FILTER (WHERE c.used)
+      INTO v_total, v_used FROM geo_clean_points(p_attendance) c;
+    SELECT coalesce(sum(x.d), 0) INTO v_raw FROM (
+        SELECT geo_dist_m(lag(lat) OVER w, lag(lng) OVER w, lat, lng) AS d
+          FROM geo_points WHERE attendance_id = p_attendance AND NOT is_mocked
+        WINDOW w AS (ORDER BY recorded_at, id)) x;
     UPDATE geo_attendance
-       SET km_total = round((total * s.road_factor / 1000)::numeric, 2),
-           km_raw = round((raw / 1000)::numeric, 2),
-           points_used = used
+       SET km_total = round((v_total * s.road_factor / 1000)::numeric, 2),
+           km_raw = round((v_raw / 1000)::numeric, 2),
+           points_used = v_used
      WHERE id = p_attendance;
-    RETURN round((total * s.road_factor / 1000)::numeric, 2);
+    RETURN round((v_total * s.road_factor / 1000)::numeric, 2);
 END $$;
 
 -- ---------- 6. Punch In / Punch Out (called by the app, logged-in user) ---------------
@@ -255,12 +318,19 @@ BEGIN
 END $$;
 
 -- ---------- 7. Upload from the tracking service (no login needed, token only) ---------
--- p_points: [{"t":"2026-12-08T10:00:00Z","lat":..,"lng":..,"acc":..,"spd":..,"bat":..,"mock":false}, ...]
+-- p_points: [{"t":"2026-12-08T10:00:00Z","lat":..,"lng":..,"acc":..,"spd":..,"bat":..,"mock":false,"src":"move|still"}, ...]
 -- p_events: [{"t":"...","kind":"gps_off","detail":{...}}, ...]
-CREATE OR REPLACE FUNCTION public.geo_upload(p_token uuid, p_points jsonb DEFAULT '[]', p_events jsonb DEFAULT '[]')
+-- p_device_now: the phone's clock when sending. If it is more than 2 min off the server clock
+--   (time set by hand), every time in this upload is shifted by that difference, so the points
+--   are still accepted and land at the right time. Returned as clock_offset_s.
+DROP FUNCTION IF EXISTS public.geo_upload(uuid, jsonb, jsonb);
+CREATE OR REPLACE FUNCTION public.geo_upload(p_token uuid, p_points jsonb DEFAULT '[]', p_events jsonb DEFAULT '[]',
+                                             p_device_now timestamptz DEFAULT NULL)
 RETURNS json LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_att geo_attendance;
+    v_shift interval := interval '0';
+    v_offset_s int := 0;
     n_points int := 0;
     n_events int := 0;
 BEGIN
@@ -273,18 +343,31 @@ BEGIN
         RETURN json_build_object('ok', false, 'error', 'batch_too_large');
     END IF;
 
+    IF p_device_now IS NOT NULL THEN
+        v_offset_s := round(extract(epoch FROM now() - p_device_now));
+        IF abs(v_offset_s) > 120 THEN
+            v_shift := make_interval(secs => v_offset_s);
+            INSERT INTO geo_events (attendance_id, user_id, happened_at, kind, detail)
+            VALUES (v_att.id, v_att.user_id, date_trunc('hour', now()), 'clock_wrong',
+                    json_build_object('phone_minus_server_s', -v_offset_s)::jsonb)
+            ON CONFLICT DO NOTHING;
+        END IF;
+    END IF;
+
     INSERT INTO geo_points (attendance_id, user_id, recorded_at, lat, lng, accuracy_m, speed_mps, battery_pct, is_mocked, source)
-    SELECT v_att.id, v_att.user_id, x.t, x.lat, x.lng, x.acc, x.spd, x.bat, coalesce(x.mock, false), 'track'
+    SELECT v_att.id, v_att.user_id, x.t + v_shift, x.lat, x.lng, x.acc, x.spd, x.bat, coalesce(x.mock, false),
+           CASE WHEN x.src = 'still' THEN 'still' ELSE 'track' END
       FROM jsonb_to_recordset(coalesce(p_points, '[]'))
-           AS x(t timestamptz, lat float8, lng float8, acc real, spd real, bat smallint, mock boolean)
+           AS x(t timestamptz, lat float8, lng float8, acc real, spd real, bat smallint, mock boolean, src text)
      WHERE x.t IS NOT NULL AND x.lat BETWEEN -90 AND 90 AND x.lng BETWEEN -180 AND 180
-       AND x.t >= v_att.in_at - interval '2 minutes'
-       AND x.t <= coalesce(v_att.out_at, now() + interval '5 minutes')
+       AND NOT (x.lat = 0 AND x.lng = 0)
+       AND x.t + v_shift >= v_att.in_at - interval '2 minutes'
+       AND x.t + v_shift <= coalesce(v_att.out_at, now() + interval '2 minutes')
     ON CONFLICT (attendance_id, recorded_at) DO NOTHING;
     GET DIAGNOSTICS n_points = ROW_COUNT;
 
     INSERT INTO geo_events (attendance_id, user_id, happened_at, kind, detail)
-    SELECT v_att.id, v_att.user_id, x.t, left(x.kind, 40), coalesce(x.detail, '{}')
+    SELECT v_att.id, v_att.user_id, x.t + v_shift, left(x.kind, 40), coalesce(x.detail, '{}')
       FROM jsonb_to_recordset(coalesce(p_events, '[]')) AS x(t timestamptz, kind text, detail jsonb)
      WHERE x.t IS NOT NULL AND x.kind IS NOT NULL
     ON CONFLICT DO NOTHING;
@@ -293,7 +376,7 @@ BEGIN
     IF n_points > 0 THEN PERFORM geo_calc_km(v_att.id); END IF;
 
     RETURN json_build_object('ok', true, 'points', n_points, 'events', n_events,
-                             'open', v_att.out_at IS NULL,
+                             'open', v_att.out_at IS NULL, 'clock_offset_s', v_offset_s,
                              'km', (SELECT km_total FROM geo_attendance WHERE id = v_att.id));
 END $$;
 
@@ -322,12 +405,16 @@ BEGIN
     IF NOT (public.is_admin() OR p_user = auth.uid()) THEN RAISE EXCEPTION 'Not allowed.'; END IF;
     RETURN (SELECT coalesce(json_agg(json_build_object(
                 'attendance', to_jsonb(a) - 'upload_token',
+                -- used/why come from geo_clean_points: draw the line only through used points,
+                -- then the map shows exactly the route the km was calculated on
                 'points', (SELECT coalesce(json_agg(json_build_object(
                                 't', p.recorded_at, 'lat', p.lat, 'lng', p.lng, 'acc', p.accuracy_m,
                                 'spd', p.speed_mps, 'bat', p.battery_pct, 'mock', p.is_mocked, 'src', p.source,
+                                'used', c.used, 'why', c.reason,
                                 'late_s', round(extract(epoch FROM p.received_at - p.recorded_at)))
-                            ORDER BY p.recorded_at), '[]')
-                             FROM geo_points p WHERE p.attendance_id = a.id),
+                            ORDER BY p.recorded_at, p.id), '[]')
+                             FROM geo_points p JOIN geo_clean_points(a.id) c ON c.point_id = p.id
+                            WHERE p.attendance_id = a.id),
                 'events', (SELECT coalesce(json_agg(json_build_object('t', e.happened_at, 'kind', e.kind, 'detail', e.detail)
                             ORDER BY e.happened_at), '[]')
                              FROM geo_events e WHERE e.attendance_id = a.id)
@@ -370,6 +457,7 @@ END $$;
 
 -- ---------- 10. Who may call what -----------------------------------------------------
 REVOKE ALL ON FUNCTION public.geo_calc_km(uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.geo_clean_points(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.geo_daily_maintenance() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.geo_punch_in(float8, float8, real, boolean, text, text) FROM PUBLIC, anon;
@@ -380,6 +468,7 @@ GRANT EXECUTE ON FUNCTION public.geo_punch_in(float8, float8, real, boolean, tex
 GRANT EXECUTE ON FUNCTION public.geo_punch_out(float8, float8, real, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_live_staff() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_day_route(uuid, date) TO authenticated;
-GRANT EXECUTE ON FUNCTION public.geo_upload(uuid, jsonb, jsonb) TO anon, authenticated;
+REVOKE ALL ON FUNCTION public.geo_upload(uuid, jsonb, jsonb, timestamptz) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.geo_upload(uuid, jsonb, jsonb, timestamptz) TO anon, authenticated;
 
 NOTIFY pgrst, 'reload schema';

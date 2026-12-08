@@ -42,14 +42,19 @@ Future<Position> bestFix({
   double goodEnoughM = 30,
   void Function(Position p)? onProgress,
 }) async {
-  Position? best;
+  // Android may first hand out an old cached location (e.g. from home). Readings whose own time is
+  // more than 60 s old are only used if nothing fresh arrives (a wrong phone clock makes every
+  // reading look old – then the best one is still used after maxWait).
+  Position? best, bestFresh;
   final done = Completer<void>();
   final sub = Geolocator.getPositionStream(
     locationSettings: AndroidSettings(accuracy: LocationAccuracy.best, distanceFilter: 0),
   ).listen((p) {
+    final fresh = DateTime.now().difference(p.timestamp).inSeconds.abs() <= 60;
     if (best == null || p.accuracy < best!.accuracy) best = p;
+    if (fresh && (bestFresh == null || p.accuracy < bestFresh!.accuracy)) bestFresh = p;
     onProgress?.call(p);
-    if (p.accuracy <= goodEnoughM && !done.isCompleted) done.complete();
+    if (fresh && p.accuracy <= goodEnoughM && !done.isCompleted) done.complete();
   }, onError: (Object e) {
     if (!done.isCompleted) done.completeError(e);
   });
@@ -60,6 +65,7 @@ Future<Position> bestFix({
   } finally {
     await sub.cancel();
   }
+  if (bestFresh != null) return bestFresh!;
   if (best != null) return best!;
   // stream gave nothing: one last direct attempt
   try {

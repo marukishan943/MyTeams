@@ -58,6 +58,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _load({bool quiet = false}) async {
+    // never auto start/stop tracking while a punch in/out is in progress (it would race with it)
+    if (_busy && quiet) return;
     try {
       final uid = _db.auth.currentUser!.id;
       final profile = await _db.from('profiles').select().eq('id', uid).maybeSingle();
@@ -68,6 +70,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           .isFilter('out_at', null)
           .maybeSingle();
       final running = await FlutterForegroundTask.isRunningService;
+      if (_busy && quiet) return; // a punch started while we were loading
       // On duty but the service is not running (phone restarted, app force-stopped, Android
       // refused to restart it): start it again from here, while the app is open.
       if (open != null && !running) {
@@ -78,6 +81,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           anonKey: AppConfig.supabaseAnonKey,
           intervalS: settings['track_interval_s'] as int,
           minMoveM: settings['track_min_move_m'] as int,
+          maxAccM: settings['max_accuracy_m'] as int,
         );
       }
       if (open == null && running) await stopTracking();
@@ -145,6 +149,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         anonKey: AppConfig.supabaseAnonKey,
         intervalS: res['interval_s'] as int,
         minMoveM: res['min_move_m'] as int,
+        maxAccM: res['max_accuracy_m'] as int,
       );
       setState(() {
         _message = res['status'] == 'mock'
@@ -180,8 +185,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _message = null;
     });
     try {
-      // send what is waiting first, so the day's km includes it
+      // send what is waiting first (and wait for it, max 20 s), so the km shown includes it
+      setState(() => _fixText = 'Sending your route…');
+      final flushed = Completer<int?>();
+      void onFlush(Object data) {
+        if (data is Map && data[flushDoneKey] == true && !flushed.isCompleted) {
+          flushed.complete(data['waiting'] as int?);
+        }
+      }
+      FlutterForegroundTask.addTaskDataCallback(onFlush);
       FlutterForegroundTask.sendDataToTask(TrackCmd.flush);
+      final stillWaiting = await flushed.future.timeout(const Duration(seconds: 20), onTimeout: () => null);
+      FlutterForegroundTask.removeTaskDataCallback(onFlush);
       Position? pos;
       try {
         pos = await bestFix(maxWait: const Duration(seconds: 12));
@@ -193,8 +208,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'p_is_mocked': pos?.isMocked ?? false,
       }) as Map);
       await stopTracking();
-      setState(() => _message = 'Punched out. Distance today: ${res['km'] ?? 0} km '
-          '(points still on the phone are sent later and added).');
+      setState(() {
+        _fixText = null;
+        _message = 'Punched out. Distance: ${res['km'] ?? 0} km.'
+            '${(stillWaiting ?? 1) > 0 ? '\nSome points are still on the phone (no internet) – they are sent and added automatically later.' : ''}';
+      });
       await _load();
     } catch (e) {
       setState(() => _message = 'Punch out failed: $e');
