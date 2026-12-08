@@ -69,7 +69,8 @@ All new tables get `company_id uuid NOT NULL DEFAULT public.current_company_id()
   | `visit_radius_m` | `300` | visit counts as "at lead location" within this |
   | `auto_punch_out` | `"21:00"` | close open days automatically |
   | `ta_rates` | `{"Bike": 3.5, "Car": 9}` | ₹ per km by vehicle |
-  | `retention_days` | `90` | raw route points kept this long |
+  | `retention_days` | `30` | raw route points kept this long (see §10, Supabase free plan) |
+  | `selfie_keep_days` | `60` | punch selfies deleted after this |
 
 - `company_offices.geofence_radius_m int` (nullable) — `latitude`/`longitude` already exist.
 
@@ -84,7 +85,7 @@ Unique: `(company_id, user_id, work_date)`.
 
 **`geo_points`** — the route (append-only)
 `id bigserial, company_id, user_id, attendance_id, recorded_at, lat, lng, accuracy_m, speed_mps, battery_pct, is_mocked, source ('track'|'punch'|'visit')`
-Index `(user_id, recorded_at)`. Volume ≈ 300 points/staff/day → ~3 MB/day for 100 staff; old points deleted after `retention_days` (daily km stays on `geo_attendance`).
+Index `(user_id, recorded_at)`. Volume ≈ 300 points/staff/day ≈ 60 KB/staff/day; old points deleted after `retention_days`. Before deleting, each day's route is saved as one simplified line (`geo_attendance.route_simplified`, ~2–5 KB) so old timelines still open; daily km stays on `geo_attendance`.
 
 **`geo_events`** — alerts
 `id, company_id, user_id, attendance_id, happened_at, kind ('gps_off'|'mock'|'permission_lost'|'gap'|'reboot'|'auto_punch_out'), detail jsonb`
@@ -210,7 +211,31 @@ Each phase is usable on its own and can go live for isunsoil before the next sta
 
 ---
 
-## 10. Decisions needed from you
+## 10. Supabase free plan impact
+
+Free plan limits that matter (check current numbers in Supabase → Usage): **500 MB database, 1 GB file storage, 5 GB egress/month**. API requests are not capped; uploads (ingress) are free.
+
+| Item | Size | 20 staff | 50 staff |
+|------|------|----------|----------|
+| Route points (≈200 B × 300/day × 26 days) | ~1.6 MB/staff/month | 32 MB/month | 80 MB/month |
+| …kept 30 days (default) | — | **~35 MB total** | **~85 MB total** |
+| …kept 90 days | — | ~100 MB | ~250 MB ⚠ |
+| Simplified old routes + attendance rows | ~100 KB/staff/month | 2 MB/month | 5 MB/month |
+| Selfies (compressed to ~40 KB, kept 60 days) | ~2 MB/staff/month | ~45 MB of 1 GB storage | ~110 MB of 1 GB |
+| Live map refresh every 60 s (polling, no Realtime) | ~10 KB/refresh | ~5 MB/day per admin watching | same |
+
+Rules that keep it inside the free plan:
+- 30-day retention of raw points (job deletes older ones daily; simplified route kept).
+- Selfies resized to 480 px, ~40 KB, deleted after 60 days (or selfie off).
+- Points only while punched in + 50 m minimum move (a parked phone sends almost nothing).
+- Live map uses polling of one small function, not Supabase Realtime.
+- Upload in batches every 5 minutes, not every point.
+
+Watch out: free projects have **no automatic backups**, and the 500 MB is shared with all existing CRM data for both companies — check current DB size before Phase 3. If it ever gets close, the first lever is `retention_days` (e.g. 15), then interval 5 min.
+
+---
+
+## 11. Decisions needed from you
 1. Outside-office punch: **block** or **allow but flag**?
 2. Selfie at Punch In: yes / no?
 3. Tracking interval: 2 min (default), 5 min (lighter), or 1 min (more exact)?
