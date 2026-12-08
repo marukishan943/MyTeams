@@ -35,7 +35,7 @@ Staff opens app ──► Dashboard "Punch In" card
    └─ Punch In saved → tracking service starts (notification "MyTeams – on duty")
 
 During the day
-   ├─ a location point every 2 min AND only if moved ≥ 100 m (battery friendly)
+   ├─ a location point every 100 m of movement (+ one every 10 min while still)
    ├─ points stored on the phone first, uploaded in batches (works without internet)
    ├─ Visit check-in on a lead → GPS saved, distance from lead location shown
    └─ events recorded: GPS turned off, fake GPS, permission removed, phone restarted
@@ -146,7 +146,7 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
 2. Drop mocked points.
 3. Drop "jumps" — impossible speed between two points (> 150 km/h).
 4. Ignore jitter — moves under `track_min_move_m` while standing still.
-5. Sum straight-line (haversine) distances × **1.1 road factor** (straight lines under-count roads).
+5. Sum straight-line (haversine) distances × **road factor** (setting, default 1.05; points every 100 m already follow the road).
 6. Save `km_total`; if TA is on, create/refresh a *Pending* expense: category `Travel`, amount = km × `ta_rates[vehicle]`, description "Auto: 42.6 km by Bike on 12 Dec", `attendance_id` set. Admin approves/edits in the existing Expenses screen.
 
 Later option (paid, only if needed): snap to roads with Google Roads API for exact road km.
@@ -189,7 +189,7 @@ Each phase is usable on its own and can go live for isunsoil before the next sta
 ## 8. Testing plan
 - Real phones, at least one **Xiaomi/Redmi** and one **Samsung** (battery killers differ), Android 10 → 15.
 - Cases: no internet all day then reconnect, screen off 2 hours, phone restart while on duty, GPS switched off, fake-GPS app on, permission removed mid-day, punch-out forgotten (auto punch-out).
-- Battery check: full duty day should cost **< 10 %** battery with 2-min interval.
+- Battery check: full duty day with a point every 100 m – measure; target **< 15 %** (GPS stays on while moving).
 - Compare calculated km with a known drive (target within ±10 %).
 - RLS check: staff cannot read another staff's points; manager sees only team; company A never sees company B.
 - APK must be built on the PC (cloud session can't build Android).
@@ -217,6 +217,9 @@ Free plan limits that matter (check current numbers in Supabase → Usage): **50
 | Simplified old routes + attendance rows | ~100 KB/staff/month | 2 MB/month | 5 MB/month |
 | Selfies (compressed to ~40 KB, kept 60 days) | ~2 MB/staff/month | ~45 MB of 1 GB storage | ~110 MB of 1 GB |
 | Live map refresh every 60 s (polling, no Realtime) | ~10 KB/refresh | ~5 MB/day per admin watching | same |
+
+**Decided for R&D: 4–5 users, a point every 100 m.** Measured size: ~300 bytes per point. A user riding 100 km a day
+saves ~1,000 points ≈ 0.3 MB/day ≈ 8 MB/month → **5 users ≈ 40 MB/month** at most (8 % of 500 MB). Fine on the free plan.
 
 Rules that keep it inside the free plan:
 - 30-day retention of raw points (job deletes older ones daily; simplified route kept).

@@ -22,8 +22,8 @@ class TrackCmd {
   static const flush = 'flush';
 }
 
-/// How often the service stores a point while standing still, so "not moving" can be
-/// told apart from "tracking stopped" (a gap).
+/// Points are saved every ~100 m of movement (setting track_min_move_m). While standing still,
+/// one point every 10 minutes is saved so "not moving" can be told apart from "tracking stopped" (a gap).
 const _heartbeat = Duration(minutes: 10);
 
 /// Upload at least this often (or sooner when this many points are waiting).
@@ -163,6 +163,7 @@ class TrackingHandler extends TaskHandler {
   DateTime? _lastFailEvent;
   Position? _lastSaved;
   DateTime _lastUpload = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<Position>? _stream;
 
   // status shown on the app screen
   String _lastFixText = '–';
@@ -186,6 +187,7 @@ class TrackingHandler extends TaskHandler {
     await _tick(timestamp);
   }
 
+  /// Regular check (every track_interval_s): GPS on? permission? "still here" point? upload due?
   @override
   void onRepeatEvent(DateTime timestamp) {
     _tick(timestamp);
@@ -200,6 +202,7 @@ class TrackingHandler extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    await _stopStream();
     if (_token != null) {
       await _event('service_stop', {'timeout': isTimeout});
     }
@@ -212,6 +215,66 @@ class TrackingHandler extends TaskHandler {
     await _queue!.addEvent(t, {'t': DateTime.now().toUtc().toIso8601String(), 'kind': kind, 'detail': detail});
   }
 
+  // ---- distance-based points: the phone reports each time the person moved ~100 m ----
+
+  void _startStream() {
+    if (_stream != null) return;
+    _stream = Geolocator.getPositionStream(
+      locationSettings: AndroidSettings(
+        accuracy: LocationAccuracy.high,
+        distanceFilter: _minMoveM, // a new location only after moving this many metres
+        intervalDuration: const Duration(seconds: 5), // never faster than every 5 s
+      ),
+    ).listen(_onPosition, onError: (Object e) {
+      // GPS turned off / permission removed: the next regular check reports it and restarts the stream
+      _stream?.cancel();
+      _stream = null;
+      _lastFixText = 'GPS stream stopped (${_hm(DateTime.now())})';
+    });
+  }
+
+  Future<void> _stopStream() async {
+    await _stream?.cancel();
+    _stream = null;
+  }
+
+  Future<void> _onPosition(Position pos) async {
+    if (_token == null || _queue == null) return;
+    final last = _lastSaved;
+    if (last != null) {
+      // the phone's distance filter is approximate; ignore clearly smaller moves
+      final moved = Geolocator.distanceBetween(last.latitude, last.longitude, pos.latitude, pos.longitude);
+      if (moved < _minMoveM * 0.8) return;
+    }
+    await _save(pos, 'moved');
+    await _upload();
+    await _report();
+  }
+
+  Future<void> _save(Position pos, String why) async {
+    final now = DateTime.now();
+    if (pos.isMocked &&
+        (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
+      _lastMockEvent = now;
+      await _event('mock', {'lat': pos.latitude, 'lng': pos.longitude});
+    }
+    int? bat;
+    try {
+      bat = await _battery.batteryLevel;
+    } catch (_) {}
+    await _queue!.addPoint(_token!, {
+      't': pos.timestamp.toUtc().toIso8601String(),
+      'lat': pos.latitude,
+      'lng': pos.longitude,
+      'acc': double.parse(pos.accuracy.toStringAsFixed(1)),
+      'spd': double.parse(pos.speed.toStringAsFixed(2)),
+      'bat': bat,
+      'mock': pos.isMocked,
+    });
+    _lastSaved = pos;
+    _lastFixText = '${_hm(pos.timestamp)} · ±${pos.accuracy.round()} m · $why';
+  }
+
   Future<void> _tick(DateTime now) async {
     if (_busy || _queue == null || _token == null) return;
     _busy = true;
@@ -219,6 +282,7 @@ class TrackingHandler extends TaskHandler {
       // 1. GPS switched off?
       final enabled = await Geolocator.isLocationServiceEnabled();
       if (!enabled) {
+        await _stopStream();
         if (!_gpsOff) await _event('gps_off');
         _gpsOff = true;
         _lastFixText = 'GPS is OFF';
@@ -231,6 +295,7 @@ class TrackingHandler extends TaskHandler {
       // 2. permission removed?
       final perm = await Geolocator.checkPermission();
       if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
+        await _stopStream();
         if (!_permLost) await _event('permission_lost', {'perm': perm.name});
         _permLost = true;
         _lastFixText = 'Location permission removed';
@@ -238,51 +303,24 @@ class TrackingHandler extends TaskHandler {
       }
       _permLost = false;
 
-      // 3. take a fix
-      Position pos;
-      try {
-        pos = await Geolocator.getCurrentPosition(
-          locationSettings: AndroidSettings(accuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 40)),
-        );
-      } catch (e) {
-        if (_lastFailEvent == null || now.difference(_lastFailEvent!) > const Duration(minutes: 10)) {
-          _lastFailEvent = now;
-          await _event('fix_failed', {'error': e.toString().substring(0, e.toString().length.clamp(0, 200))});
-        }
-        _lastFixText = 'No GPS fix (${_hm(now)})';
-        return;
-      }
+      // 3. make sure the 100 m stream is running
+      _startStream();
 
-      if (pos.isMocked &&
-          (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
-        _lastMockEvent = now;
-        await _event('mock', {'lat': pos.latitude, 'lng': pos.longitude});
-      }
-
-      // 4. keep it? (moved enough, or heartbeat while standing still)
+      // 4. standing still: save one "still here" point every 10 minutes (shows the phone is working)
       final last = _lastSaved;
-      final moved = last == null
-          ? double.infinity
-          : Geolocator.distanceBetween(last.latitude, last.longitude, pos.latitude, pos.longitude);
-      final sinceLast = last == null ? _heartbeat : pos.timestamp.difference(last.timestamp);
-      if (moved >= _minMoveM || sinceLast >= _heartbeat) {
-        int? bat;
+      if (last == null || DateTime.now().difference(last.timestamp) >= _heartbeat) {
         try {
-          bat = await _battery.batteryLevel;
-        } catch (_) {}
-        await _queue!.addPoint(_token!, {
-          't': pos.timestamp.toUtc().toIso8601String(),
-          'lat': pos.latitude,
-          'lng': pos.longitude,
-          'acc': double.parse(pos.accuracy.toStringAsFixed(1)),
-          'spd': double.parse(pos.speed.toStringAsFixed(2)),
-          'bat': bat,
-          'mock': pos.isMocked,
-        });
-        _lastSaved = pos;
-        _lastFixText = '${_hm(now)} · ±${pos.accuracy.round()} m · saved';
-      } else {
-        _lastFixText = '${_hm(now)} · ±${pos.accuracy.round()} m · not moved (${moved.round()} m)';
+          final pos = await Geolocator.getCurrentPosition(
+            locationSettings: AndroidSettings(accuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 40)),
+          );
+          await _save(pos, last == null ? 'start' : 'still here');
+        } catch (e) {
+          if (_lastFailEvent == null || now.difference(_lastFailEvent!) > const Duration(minutes: 10)) {
+            _lastFailEvent = now;
+            await _event('fix_failed', {'error': e.toString().substring(0, e.toString().length.clamp(0, 200))});
+          }
+          _lastFixText = 'No GPS fix (${_hm(now)})';
+        }
       }
 
       // 5. upload when due

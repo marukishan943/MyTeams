@@ -242,18 +242,20 @@ async function loadAttendance() {
 
 // ---------- Settings ----------
 const SETTINGS = [
-  ['track_interval_s', 'Seconds between location checks (30–900)'], ['track_min_move_m', 'Ignore movement smaller than (m)'],
+  ['track_min_move_m', 'Save a point every … metres moved'], ['track_interval_s', 'Seconds between status checks / uploads (30–900)'],
+  ['road_factor', 'Road correction for km (1.00–1.50)'],
   ['max_accuracy_m', 'Ignore points less accurate than (m)'], ['auto_punch_out', 'Auto punch-out time'],
   ['retention_days', 'Keep route points (days)'], ['timezone', 'Time zone']];
 async function loadSettings() {
   const { data: s, error } = await sb.from('geo_settings').select('*').single();
   if (error) { $('table').textContent = error.message; return; }
-  $('table').innerHTML = '<h3>Settings</h3><p class="muted">Tracking interval changes apply from the next punch-in.</p><div class="row">' + SETTINGS.map(([k, label, opts]) =>
+  $('table').innerHTML = '<h3>Settings</h3><p class="muted">Point distance and check interval apply from the next punch-in.</p><div class="row">' + SETTINGS.map(([k, label, opts]) =>
     `<label>${label} ${opts ? `<select id="s_${k}">${opts.map((o) => `<option ${o === s[k] ? 'selected' : ''}>${o}</option>`).join('')}</select>` : `<input id="s_${k}" value="${esc(s[k])}">`}</label>`).join('') +
     `<label>Travel allowance ₹/km (JSON) <input id="s_ta_rates" size="30" value='${esc(JSON.stringify(s.ta_rates))}'></label><button class="primary" id="saveSettings">Save</button></div><p id="setMsg" class="muted"></p>`;
   $('saveSettings').onclick = async () => {
     const upd = {}; SETTINGS.forEach(([k]) => upd[k] = $('s_' + k).value);
     ['track_interval_s', 'track_min_move_m', 'max_accuracy_m', 'retention_days'].forEach((k) => upd[k] = parseInt(upd[k], 10));
+    upd.road_factor = parseFloat(upd.road_factor);
     try { upd.ta_rates = JSON.parse($('s_ta_rates').value); } catch { $('setMsg').textContent = 'Travel allowance must be JSON like {"Bike":3.5}'; return; }
     upd.updated_at = new Date().toISOString();
     const { error } = await sb.from('geo_settings').update(upd).eq('id', 1);

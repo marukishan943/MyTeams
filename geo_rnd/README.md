@@ -43,23 +43,24 @@ Enter the TEST project URL + anon key once, sign in with the admin account.
 ## 4. How it works
 - **Punch In / Punch Out work from anywhere – no geofence, no offices.** The app waits for a good GPS fix
   (≤ 30 m, max 20 s) and records time + location. Fake GPS is flagged for the admin (never blocked).
-- **Tracking**: a foreground service ("MyTeams – on duty" notification) checks location every 2 min (setting),
-  saves a point only after ≥ 100 m movement, plus a heartbeat every 10 min while still.
+- **Tracking**: a foreground service ("MyTeams – on duty" notification) saves a point **every 100 m of movement**
+  (the phone's location service reports each 100 m; setting `track_min_move_m`). While standing still it saves one
+  "still here" point every 10 min. A regular check (every 2 min) watches GPS on/off and permission and uploads.
   Points go into a phone database first and upload every 5 min / 20 points → **works offline**.
 - The service uploads with a **per-day token**, not the login, so it keeps working with the app closed.
 - **Events** recorded: GPS off/on, fake GPS, permission removed, no fix, phone restart, service start/stop.
 - **Punch Out**: sends waiting points, saves last location, server calculates km.
-- **Km**: ignores points worse than 50 m accuracy, fake GPS, movements < 50 m (standing jitter) and impossible jumps (> 150 km/h); straight lines × 1.1 for roads.
+- **Km**: ignores points worse than 50 m accuracy, fake GPS, movements < 50 m (standing jitter) and impossible jumps (> 150 km/h); straight lines × road correction (setting, default 1.05 – tune it against the odometer).
 - **Only "While using the app" location permission** is needed – no "Allow all the time".
 
-Tested here (local Postgres): security rules (staff can't see others, anon can only upload with a token), punch in/out from anywhere, fake-GPS flag, no-location refused, auto punch-out, offline re-send without double counting, and km on a simulated 7.7 km drive with jitter, a bad-accuracy point, a jump and a fake-GPS point → **8.44 km vs 8.45 km expected**.
+Tested here (local Postgres): security rules (staff can't see others, anon can only upload with a token), punch in/out from anywhere, fake-GPS flag, no-location refused, auto punch-out, offline re-send without double counting, and km on simulated drives: 5 km with a point every 100 m → **5.25 km (5.00 × 1.05, exact)**; 7.7 km with jitter, a bad-accuracy point, a jump and a fake-GPS point → **8.06 km (exact)**.
 Not tested yet: real phones (this is what the R&D is for).
 
 ## 5. Test checklist (fill one row per phone)
 | Test | How | Record |
 |------|-----|--------|
 | Normal day | Punch in, work, punch out | km vs bike/car odometer, gaps, upload delay |
-| Battery | Full charge, duty 8 h, 2-min interval | battery % used (target < 10 %) |
+| Battery | Full charge, duty 8 h, point every 100 m | battery % used (target < 10 %) |
 | Screen off | Phone in pocket 2 h | any gaps > 15 min? |
 | App swiped away | Remove app from recent apps | does the notification stay? points continue? |
 | No internet | Mobile data off 1 h while moving | points arrive after data on? km right? |

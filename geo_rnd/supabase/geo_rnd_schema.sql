@@ -12,6 +12,7 @@
 --     the app screen is closed and never fights the app over login refresh.
 --   * No geofence / offices: Punch In and Punch Out work from anywhere and just
 --     record time + location. Fake GPS is flagged (never blocked).
+--   * The phone saves a point every ~100 m of movement (plus one every 10 min while still).
 --   * Distance (km) is calculated on the server, cleaned of jitter, bad accuracy,
 --     fake GPS and impossible jumps.
 -- =====================================================================================
@@ -56,8 +57,8 @@ CREATE POLICY "admin update" ON public.profiles FOR UPDATE TO authenticated
 -- ---------- 2. Settings (one row) ---------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.geo_settings (
     id                int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    track_interval_s  int  NOT NULL DEFAULT 120 CHECK (track_interval_s BETWEEN 30 AND 900),
-    track_min_move_m  int  NOT NULL DEFAULT 100,   -- save a point only after 100 m movement
+    track_interval_s  int  NOT NULL DEFAULT 120 CHECK (track_interval_s BETWEEN 30 AND 900),  -- regular check: GPS on, still-here point, upload
+    track_min_move_m  int  NOT NULL DEFAULT 100 CHECK (track_min_move_m BETWEEN 20 AND 1000),  -- a point every 100 m of movement
     max_accuracy_m    int  NOT NULL DEFAULT 50,
     ta_rates          jsonb NOT NULL DEFAULT '{"Bike": 3.5, "Car": 9}',
     auto_punch_out    time NOT NULL DEFAULT '21:00',
@@ -65,6 +66,10 @@ CREATE TABLE IF NOT EXISTS public.geo_settings (
     timezone          text NOT NULL DEFAULT 'Asia/Kolkata',
     updated_at        timestamptz NOT NULL DEFAULT now()
 );
+-- km = straight lines between points x road_factor. With a point every ~100 m the line already
+-- follows the road, so only a small correction; tune it against a bike/car odometer during R&D.
+ALTER TABLE public.geo_settings ADD COLUMN IF NOT EXISTS road_factor numeric(4, 2) NOT NULL DEFAULT 1.05
+    CHECK (road_factor BETWEEN 1 AND 1.5);
 INSERT INTO public.geo_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 ALTER TABLE public.geo_settings ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "read" ON public.geo_settings;
@@ -151,7 +156,7 @@ RETURNS float8 LANGUAGE sql IMMUTABLE AS $$
         + cos(radians(lat1)) * cos(radians(lat2)) * power(sin(radians(lng2 - lng1) / 2), 2))));
 $$;
 
--- cleaned km for one duty session; stores km_total (x1.1 road factor), km_raw, points_used
+-- cleaned km for one duty session; stores km_total (x road_factor), km_raw, points_used
 CREATE OR REPLACE FUNCTION public.geo_calc_km(p_attendance uuid)
 RETURNS numeric LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
@@ -177,17 +182,17 @@ BEGIN
         END IF;
         d  := geo_dist_m(a_lat, a_lng, p.lat, p.lng);
         dt := extract(epoch FROM p.recorded_at - a_t);
-        CONTINUE WHEN d < s.track_min_move_m;            -- standing still / GPS jitter
+        CONTINUE WHEN d < least(s.track_min_move_m, 50) * 0.8;  -- standing still / GPS jitter
         CONTINUE WHEN dt > 0 AND d / dt > 41.7;          -- > 150 km/h = impossible jump
         total := total + d;
         a_lat := p.lat; a_lng := p.lng; a_t := p.recorded_at; used := used + 1;
     END LOOP;
     UPDATE geo_attendance
-       SET km_total = round((total * 1.1 / 1000)::numeric, 2),
+       SET km_total = round((total * s.road_factor / 1000)::numeric, 2),
            km_raw = round((raw / 1000)::numeric, 2),
            points_used = used
      WHERE id = p_attendance;
-    RETURN round((total * 1.1 / 1000)::numeric, 2);
+    RETURN round((total * s.road_factor / 1000)::numeric, 2);
 END $$;
 
 -- ---------- 6. Punch In / Punch Out (called by the app, logged-in user) ---------------
