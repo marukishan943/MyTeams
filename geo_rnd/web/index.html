@@ -1,0 +1,294 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Geo Tracking Test</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<style>
+  :root { --brand:#3949ab; --bg:#f5f6fa; --card:#fff; --text:#222; --muted:#666; --line:#e3e5ee; --ok:#2e7d32; --warn:#ef6c00; --bad:#c62828; }
+  @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --bg:#15161c; --card:#1f2029; --text:#eee; --muted:#aaa; --line:#33354a; } }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background:var(--bg); color:var(--text); }
+  header { background:var(--brand); color:#fff; padding:10px 16px; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
+  header b { font-size:16px; margin-right:auto; }
+  header button { background:rgba(255,255,255,.15); color:#fff; border:0; padding:6px 12px; border-radius:6px; cursor:pointer; }
+  header button.on { background:#fff; color:var(--brand); }
+  main { padding:16px; max-width:1300px; margin:0 auto; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px; margin-bottom:14px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:end; }
+  label { display:flex; flex-direction:column; gap:3px; font-size:12px; color:var(--muted); }
+  label { min-width:0; max-width:100%; }
+  input, select { max-width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; background:var(--card); color:var(--text); font:inherit; }
+  button.primary { background:var(--brand); color:#fff; border:0; padding:8px 14px; border-radius:6px; cursor:pointer; }
+  button.link { background:none; border:0; color:var(--brand); cursor:pointer; padding:0; }
+  #map { height:62vh; min-height:360px; border-radius:10px; border:1px solid var(--line); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:6px 8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  .tag { display:inline-block; padding:1px 7px; border-radius:10px; font-size:12px; color:#fff; }
+  .ok { background:var(--ok); } .warn { background:var(--warn); } .bad { background:var(--bad); } .grey { background:#888; }
+  .stats { display:flex; gap:18px; flex-wrap:wrap; margin-top:10px; }
+  .stats div b { display:block; font-size:18px; }
+  .muted { color:var(--muted); }
+  .hidden { display:none !important; }
+  .scroll { overflow-x:auto; }
+  @media (max-width:600px) { main { padding:10px; } #map { height:50vh; } }
+</style>
+</head>
+<body>
+<header>
+  <b>Geo Tracking Test</b>
+  <span id="nav" class="hidden">
+    <button data-tab="live" class="on">Live</button>
+    <button data-tab="route">Day route</button>
+    <button data-tab="att">Attendance</button>
+    <button data-tab="offices">Offices</button>
+    <button data-tab="settings">Settings</button>
+    <button id="logout">Sign out</button>
+  </span>
+</header>
+<main>
+  <section id="setup" class="card hidden">
+    <h3>Connect to the TEST Supabase project</h3>
+    <p class="muted">Not the MyTeams production project. Saved only in this browser.</p>
+    <div class="row">
+      <label>Project URL <input id="cfgUrl" size="40" placeholder="https://xxxx.supabase.co"></label>
+      <label>Anon public key <input id="cfgKey" size="40"></label>
+      <button class="primary" id="cfgSave">Save</button>
+    </div>
+  </section>
+
+  <section id="login" class="card hidden">
+    <h3>Admin sign in</h3>
+    <div class="row">
+      <label>Email <input id="email" type="email"></label>
+      <label>Password <input id="password" type="password"></label>
+      <button class="primary" id="loginBtn">Sign in</button>
+      <button class="link" id="resetCfg">Change project</button>
+    </div>
+    <p id="loginMsg" class="muted"></p>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="card" id="toolbar">
+      <div class="row" id="routeControls">
+        <label>Staff <select id="staff"></select></label>
+        <label>Date <input id="date" type="date"></label>
+        <button class="primary" id="loadRoute">Show route</button>
+      </div>
+      <div class="row" id="liveControls"><span class="muted" id="liveInfo">Loading…</span></div>
+      <div class="row" id="attControls">
+        <label>Date <input id="attDate" type="date"></label>
+        <button class="primary" id="loadAtt">Show</button>
+      </div>
+      <div class="row" id="officeControls"><span class="muted">Click on the map to add an office at that point.</span></div>
+      <div class="stats" id="stats"></div>
+    </div>
+    <div id="map"></div>
+    <div class="card scroll" id="table" style="margin-top:14px"></div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
+let sb = null, map = null, layer = null, tab = 'live', liveTimer = null, staff = [];
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+const fmtT = (t) => t ? new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '–';
+const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min ago' : Math.floor(m / 60) + ' h ' + (m % 60) + ' min ago'; };
+const dist = (a, b) => { const R = 6371000, r = (x) => x * Math.PI / 180; const dLat = r(b[0] - a[0]), dLng = r(b[1] - a[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.min(1, Math.sqrt(h))); };
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const statusTag = (s) => `<span class="tag ${s === 'ok' ? 'ok' : s === 'mock' ? 'bad' : s === 'outside' ? 'warn' : 'grey'}">${esc(s)}</span>`;
+
+function boot() {
+  const url = store.get('geo.url'), key = store.get('geo.key');
+  if (!url || !key) { show('setup'); return; }
+  sb = supabase.createClient(url, key);
+  sb.auth.getSession().then(({ data }) => data.session ? start() : show('login'));
+}
+function show(id) { ['setup', 'login', 'app'].forEach((s) => $(s).classList.toggle('hidden', s !== id)); $('nav').classList.toggle('hidden', id !== 'app'); }
+
+$('cfgSave').onclick = () => { store.set('geo.url', $('cfgUrl').value.trim().replace(/\/$/, '')); store.set('geo.key', $('cfgKey').value.trim()); boot(); };
+$('resetCfg').onclick = () => { store.del('geo.url'); store.del('geo.key'); show('setup'); };
+$('loginBtn').onclick = async () => {
+  $('loginMsg').textContent = 'Signing in…';
+  const { error } = await sb.auth.signInWithPassword({ email: $('email').value.trim(), password: $('password').value });
+  if (error) { $('loginMsg').textContent = error.message; return; }
+  start();
+};
+$('logout').onclick = async () => { await sb.auth.signOut(); location.reload(); };
+
+async function start() {
+  const { data: { user } } = await sb.auth.getUser();
+  const { data: me } = await sb.from('profiles').select('role').eq('id', user.id).single();
+  if (me?.role !== 'admin') { $('loginMsg').textContent = 'This page is for admins only.'; await sb.auth.signOut(); show('login'); return; }
+  show('app');
+  map = L.map('map').setView([22.3039, 70.8022], 12);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
+  layer = L.layerGroup().addTo(map);
+  map.on('click', onMapClick);
+  const { data } = await sb.from('profiles').select('id, full_name, role').order('full_name');
+  staff = data || [];
+  $('staff').innerHTML = staff.map((s) => `<option value="${s.id}">${esc(s.full_name)}</option>`).join('');
+  $('date').value = today(); $('attDate').value = today();
+  document.querySelectorAll('#nav [data-tab]').forEach((b) => b.onclick = () => setTab(b.dataset.tab));
+  $('loadRoute').onclick = loadRoute; $('loadAtt').onclick = loadAttendance;
+  setTab('live');
+}
+
+function setTab(t) {
+  tab = t;
+  document.querySelectorAll('#nav [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === t));
+  $('routeControls').classList.toggle('hidden', t !== 'route');
+  $('liveControls').classList.toggle('hidden', t !== 'live');
+  $('attControls').classList.toggle('hidden', t !== 'att');
+  $('officeControls').classList.toggle('hidden', t !== 'offices');
+  $('map').classList.toggle('hidden', t === 'att' || t === 'settings');
+  $('toolbar').classList.toggle('hidden', t === 'settings');
+  $('stats').innerHTML = ''; $('table').innerHTML = ''; layer.clearLayers();
+  clearInterval(liveTimer);
+  if (t === 'live') { loadLive(); liveTimer = setInterval(loadLive, 60000); }
+  if (t === 'route') loadRoute();
+  if (t === 'att') loadAttendance();
+  if (t === 'offices') loadOffices();
+  if (t === 'settings') loadSettings();
+  setTimeout(() => map.invalidateSize(), 50);
+}
+
+// ---------- Live ----------
+async function loadLive() {
+  const { data, error } = await sb.rpc('geo_live_staff');
+  if (error) { $('liveInfo').textContent = error.message; return; }
+  layer.clearLayers();
+  const pts = [];
+  let rows = '';
+  for (const s of data) {
+    const age = s.last_at ? (Date.now() - new Date(s.last_at)) / 60000 : 999;
+    const moving = (s.speed_mps || 0) > 1;
+    const color = s.alert_count > 0 || s.is_mocked ? '#c62828' : age > 15 ? '#888' : moving ? '#2e7d32' : '#1565c0';
+    const state = s.is_mocked ? 'FAKE GPS' : age > 15 ? 'no update' : moving ? 'moving' : 'still';
+    if (s.lat) {
+      pts.push([s.lat, s.lng]);
+      L.circleMarker([s.lat, s.lng], { radius: 9, color, fillColor: color, fillOpacity: .85 })
+        .bindPopup(`<b>${esc(s.full_name)}</b><br>${state} · ${ago(s.last_at)}<br>±${Math.round(s.accuracy_m || 0)} m · battery ${s.battery_pct ?? '–'}%<br>km today: ${s.km_total ?? 0}<br>alerts: ${s.alert_count}`)
+        .bindTooltip(esc(s.full_name), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(layer);
+    }
+    rows += `<tr><td>${esc(s.full_name)}</td><td>${fmtT(s.in_at)}</td><td>${statusTag(s.in_status)}</td><td><span class="tag" style="background:${color}">${state}</span></td>
+      <td>${s.last_at ? ago(s.last_at) : '–'}</td><td>${s.battery_pct ?? '–'}%</td><td>${s.km_total ?? 0}</td><td>${s.alert_count}</td>
+      <td><button class="link" onclick="openRoute('${s.user_id}')">route</button></td></tr>`;
+  }
+  if (pts.length) map.fitBounds(pts, { padding: [40, 40], maxZoom: 15 });
+  $('liveInfo').textContent = `${data.length} on duty · refreshed ${fmtT(new Date())} · refreshes every minute`;
+  $('table').innerHTML = data.length ? `<table><tr><th>Staff</th><th>Punch in</th><th>In status</th><th>Now</th><th>Last update</th><th>Battery</th><th>Km</th><th>Alerts</th><th></th></tr>${rows}</table>` : '<p class="muted">Nobody is on duty.</p>';
+}
+window.openRoute = (uid) => { $('staff').value = uid; $('date').value = today(); setTab('route'); };
+
+// ---------- Day route ----------
+async function loadRoute() {
+  layer.clearLayers(); $('stats').innerHTML = 'Loading…'; $('table').innerHTML = '';
+  const { data, error } = await sb.rpc('geo_day_route', { p_user: $('staff').value, p_date: $('date').value });
+  if (error) { $('stats').textContent = error.message; return; }
+  let all = [], km = 0, kmRaw = 0, gaps = 0, mocks = 0, late = [], stopsHtml = '', events = [];
+  for (const s of data) {
+    const a = s.attendance, P = s.points.filter((p) => !p.mock);
+    km += +(a.km_total || 0); kmRaw += +(a.km_raw || 0); mocks += s.points.length - P.length; events.push(...s.events);
+    // route line, dashed red where a gap > 15 min
+    for (let i = 1; i < P.length; i++) {
+      const gap = (new Date(P[i].t) - new Date(P[i - 1].t)) / 60000 > 15;
+      if (gap) gaps++;
+      L.polyline([[P[i - 1].lat, P[i - 1].lng], [P[i].lat, P[i].lng]], gap ? { color: '#c62828', dashArray: '6 8', weight: 3 } : { color: '#3949ab', weight: 4 }).addTo(layer);
+    }
+    P.forEach((p) => { all.push([p.lat, p.lng]); if (p.late_s != null) late.push(p.late_s); if (p.acc > 50) L.circleMarker([p.lat, p.lng], { radius: 3, color: '#ef6c00' }).bindTooltip(`±${Math.round(p.acc)} m`).addTo(layer); });
+    s.points.filter((p) => p.mock).forEach((p) => L.circleMarker([p.lat, p.lng], { radius: 6, color: '#c62828' }).bindTooltip('FAKE GPS ' + fmtT(p.t)).addTo(layer));
+    if (a.in_lat) L.marker([a.in_lat, a.in_lng]).bindPopup(`<b>Punch in</b> ${fmtT(a.in_at)}<br>${esc(a.in_status)} ${a.in_office_name ? '· ' + esc(a.in_office_name) + ' (' + a.in_distance_m + ' m)' : ''}${a.in_reason ? '<br>Reason: ' + esc(a.in_reason) : ''}`).addTo(layer);
+    if (a.out_lat) L.marker([a.out_lat, a.out_lng]).bindPopup(`<b>Punch out</b> ${fmtT(a.out_at)}${a.out_auto ? ' (auto)' : ''}`).addTo(layer);
+    // stops: stayed within 100 m for 10+ minutes
+    let i = 0;
+    while (i < P.length) {
+      let j = i;
+      while (j + 1 < P.length && dist([P[i].lat, P[i].lng], [P[j + 1].lat, P[j + 1].lng]) < 100) j++;
+      const mins = (new Date(P[j].t) - new Date(P[i].t)) / 60000;
+      if (mins >= 10) {
+        L.circleMarker([P[i].lat, P[i].lng], { radius: 10, color: '#6a1b9a', fillOpacity: .3 }).bindTooltip(`Stop ${fmtT(P[i].t)}–${fmtT(P[j].t)} (${Math.round(mins)} min)`).addTo(layer);
+        stopsHtml += `<tr><td>Stop</td><td>${fmtT(P[i].t)} – ${fmtT(P[j].t)}</td><td>${Math.round(mins)} min</td><td><a target="_blank" href="https://www.google.com/maps?q=${P[i].lat},${P[i].lng}">map</a></td></tr>`;
+      }
+      i = j + 1;
+    }
+  }
+  if (all.length) map.fitBounds(all, { padding: [40, 40] });
+  const avgLate = late.length ? Math.round(late.reduce((x, y) => x + y, 0) / late.length / 60) : 0;
+  $('stats').innerHTML = data.length ? [
+    ['Km (cleaned)', km.toFixed(2)], ['Km raw', kmRaw.toFixed(2)], ['Points', all.length], ['Gaps >15 min', gaps], ['Fake GPS points', mocks],
+    ['Events', events.length], ['Avg upload delay', avgLate + ' min'], ['Sessions', data.length]].map(([k, v]) => `<div><span class="muted">${k}</span><b>${v}</b></div>`).join('')
+    : '<span class="muted">No duty on this day.</span>';
+  const ev = events.map((e) => `<tr><td>Event</td><td>${fmtT(e.t)}</td><td>${esc(e.kind)}</td><td class="muted">${esc(JSON.stringify(e.detail))}</td></tr>`).join('');
+  $('table').innerHTML = stopsHtml || ev ? `<table><tr><th>Type</th><th>Time</th><th>What</th><th></th></tr>${stopsHtml}${ev}</table>` : '';
+}
+
+// ---------- Attendance ----------
+async function loadAttendance() {
+  const { data, error } = await sb.from('geo_attendance').select('*, profiles(full_name)').eq('work_date', $('attDate').value).order('in_at');
+  if (error) { $('table').textContent = error.message; return; }
+  const dur = (a) => { const m = Math.round(((a.out_at ? new Date(a.out_at) : new Date()) - new Date(a.in_at)) / 60000); return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
+  $('table').innerHTML = data.length ? `<table><tr><th>Staff</th><th>In</th><th>Status</th><th>Office / distance</th><th>Reason</th><th>Out</th><th>Duty</th><th>Km</th><th>Vehicle</th><th>Device</th><th></th></tr>` +
+    data.map((a) => `<tr><td>${esc(a.profiles?.full_name)}</td><td>${fmtT(a.in_at)}</td><td>${statusTag(a.in_status)}</td>
+      <td>${esc(a.in_office_name || '–')} ${a.in_distance_m != null ? '(' + a.in_distance_m + ' m)' : ''}</td><td>${esc(a.in_reason || '')}</td>
+      <td>${a.out_at ? fmtT(a.out_at) + (a.out_auto ? ' <span class="tag grey">auto</span>' : '') : '<span class="tag ok">on duty</span>'}</td>
+      <td>${dur(a)}</td><td>${a.km_total ?? '–'}</td><td>${esc(a.vehicle || '')}</td><td class="muted">${esc(a.device_info || '')}</td>
+      <td><button class="link" onclick="$('staff').value='${a.user_id}';$('date').value='${a.work_date}';setTab('route')">route</button></td></tr>`).join('') + '</table>'
+    : '<p class="muted">No attendance on this date.</p>';
+}
+
+// ---------- Offices ----------
+async function loadOffices() {
+  layer.clearLayers();
+  const [{ data: offices }, { data: s }] = await Promise.all([sb.from('geo_offices').select('*').order('name'), sb.from('geo_settings').select('default_radius_m').single()]);
+  const pts = [];
+  offices.forEach((o) => {
+    const r = o.radius_m || s.default_radius_m; pts.push([o.lat, o.lng]);
+    L.circle([o.lat, o.lng], { radius: r, color: '#2e7d32', fillOpacity: .15 }).bindTooltip(`${esc(o.name)} (${r} m)`, { permanent: true }).addTo(layer);
+  });
+  if (pts.length) map.fitBounds(pts, { padding: [60, 60], maxZoom: 16 });
+  $('table').innerHTML = offices.length ? `<table><tr><th>Office</th><th>Location</th><th>Radius</th><th></th></tr>` + offices.map((o) =>
+    `<tr><td>${esc(o.name)}</td><td>${o.lat.toFixed(5)}, ${o.lng.toFixed(5)}</td><td>${o.radius_m || s.default_radius_m + ' (default)'} m</td>
+     <td><button class="link" onclick="delOffice('${o.id}')">delete</button></td></tr>`).join('') + '</table>' : '<p class="muted">No offices yet. Click the map where the office is.</p>';
+}
+async function onMapClick(e) {
+  if (tab !== 'offices') return;
+  const name = prompt('Office name for this point?'); if (!name) return;
+  const radius = parseInt(prompt('Allowed radius in metres (punch-in area)?', '200'), 10) || null;
+  const { error } = await sb.from('geo_offices').insert({ name, lat: e.latlng.lat, lng: e.latlng.lng, radius_m: radius });
+  if (error) alert(error.message); loadOffices();
+}
+window.delOffice = async (id) => { if (!confirm('Delete this office?')) return; const { error } = await sb.from('geo_offices').delete().eq('id', id); if (error) alert(error.message); loadOffices(); };
+
+// ---------- Settings ----------
+const SETTINGS = [
+  ['outside_punch', 'Outside office punch-in', ['flag', 'block']], ['default_radius_m', 'Default office radius (m)'],
+  ['track_interval_s', 'Seconds between location checks (30–900)'], ['track_min_move_m', 'Ignore movement smaller than (m)'],
+  ['max_accuracy_m', 'Ignore points less accurate than (m)'], ['auto_punch_out', 'Auto punch-out time'],
+  ['retention_days', 'Keep route points (days)'], ['timezone', 'Time zone']];
+async function loadSettings() {
+  const { data: s, error } = await sb.from('geo_settings').select('*').single();
+  if (error) { $('table').textContent = error.message; return; }
+  $('table').innerHTML = '<h3>Settings</h3><p class="muted">Tracking interval changes apply from the next punch-in.</p><div class="row">' + SETTINGS.map(([k, label, opts]) =>
+    `<label>${label} ${opts ? `<select id="s_${k}">${opts.map((o) => `<option ${o === s[k] ? 'selected' : ''}>${o}</option>`).join('')}</select>` : `<input id="s_${k}" value="${esc(s[k])}">`}</label>`).join('') +
+    `<label>Travel allowance ₹/km (JSON) <input id="s_ta_rates" size="30" value='${esc(JSON.stringify(s.ta_rates))}'></label><button class="primary" id="saveSettings">Save</button></div><p id="setMsg" class="muted"></p>`;
+  $('saveSettings').onclick = async () => {
+    const upd = {}; SETTINGS.forEach(([k]) => upd[k] = $('s_' + k).value);
+    ['default_radius_m', 'track_interval_s', 'track_min_move_m', 'max_accuracy_m', 'retention_days'].forEach((k) => upd[k] = parseInt(upd[k], 10));
+    try { upd.ta_rates = JSON.parse($('s_ta_rates').value); } catch { $('setMsg').textContent = 'Travel allowance must be JSON like {"Bike":3.5}'; return; }
+    upd.updated_at = new Date().toISOString();
+    const { error } = await sb.from('geo_settings').update(upd).eq('id', 1);
+    $('setMsg').textContent = error ? error.message : 'Saved.';
+  };
+}
+
+boot();
+</script>
+</body>
+</html>
