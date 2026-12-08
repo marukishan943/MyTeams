@@ -153,7 +153,7 @@ class TrackingHandler extends TaskHandler {
   String? _token;
   String _url = '';
   String _anon = '';
-  int _minMoveM = 50;
+  int _minMoveM = 100;
   final _battery = Battery();
 
   bool _busy = false;
@@ -174,7 +174,7 @@ class TrackingHandler extends TaskHandler {
     _token = await FlutterForegroundTask.getData<String>(key: TrackKeys.token);
     _url = await FlutterForegroundTask.getData<String>(key: TrackKeys.url) ?? '';
     _anon = await FlutterForegroundTask.getData<String>(key: TrackKeys.anon) ?? '';
-    _minMoveM = await FlutterForegroundTask.getData<int>(key: TrackKeys.minMoveM) ?? 50;
+    _minMoveM = await FlutterForegroundTask.getData<int>(key: TrackKeys.minMoveM) ?? 100;
     _queue = await PointQueue.open();
     if (_token == null) {
       // punched out meanwhile: send anything left over, then stop

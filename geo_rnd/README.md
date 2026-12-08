@@ -44,7 +44,7 @@ Enter the TEST project URL + anon key once, sign in with the admin account.
 - **Punch In / Punch Out work from anywhere – no geofence, no offices.** The app waits for a good GPS fix
   (≤ 30 m, max 20 s) and records time + location. Fake GPS is flagged for the admin (never blocked).
 - **Tracking**: a foreground service ("MyTeams – on duty" notification) checks location every 2 min (setting),
-  saves a point only after ≥ 50 m movement, plus a heartbeat every 10 min while still.
+  saves a point only after ≥ 100 m movement, plus a heartbeat every 10 min while still.
   Points go into a phone database first and upload every 5 min / 20 points → **works offline**.
 - The service uploads with a **per-day token**, not the login, so it keeps working with the app closed.
 - **Events** recorded: GPS off/on, fake GPS, permission removed, no fix, phone restart, service start/stop.

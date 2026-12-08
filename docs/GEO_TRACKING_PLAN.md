@@ -35,7 +35,7 @@ Staff opens app ──► Dashboard "Punch In" card
    └─ Punch In saved → tracking service starts (notification "MyTeams – on duty")
 
 During the day
-   ├─ a location point every 2 min AND only if moved ≥ 50 m (battery friendly)
+   ├─ a location point every 2 min AND only if moved ≥ 100 m (battery friendly)
    ├─ points stored on the phone first, uploaded in batches (works without internet)
    ├─ Visit check-in on a lead → GPS saved, distance from lead location shown
    └─ events recorded: GPS turned off, fake GPS, permission removed, phone restarted
@@ -61,7 +61,7 @@ All new tables get `company_id uuid NOT NULL DEFAULT public.current_company_id()
   |-----|---------|---------|
   | `selfie_on_punch` | `false` | require a selfie at Punch In |
   | `track_interval_s` | `120` | seconds between points |
-  | `track_min_move_m` | `50` | ignore movement smaller than this |
+  | `track_min_move_m` | `100` | ignore movement smaller than this |
   | `visit_radius_m` | `300` | visit counts as "at lead location" within this |
   | `auto_punch_out` | `"21:00"` | close open days automatically |
   | `ta_rates` | `{"Bike": 3.5, "Car": 9}` | ₹ per km by vehicle |
@@ -221,7 +221,7 @@ Free plan limits that matter (check current numbers in Supabase → Usage): **50
 Rules that keep it inside the free plan:
 - 30-day retention of raw points (job deletes older ones daily; simplified route kept).
 - Selfies resized to 480 px, ~40 KB, deleted after 60 days (or selfie off).
-- Points only while punched in + 50 m minimum move (a parked phone sends almost nothing).
+- Points only while punched in + 100 m minimum move (a parked phone sends almost nothing).
 - Live map uses polling of one small function, not Supabase Realtime.
 - Upload in batches every 5 minutes, not every point.
 

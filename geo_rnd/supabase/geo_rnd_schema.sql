@@ -57,7 +57,7 @@ CREATE POLICY "admin update" ON public.profiles FOR UPDATE TO authenticated
 CREATE TABLE IF NOT EXISTS public.geo_settings (
     id                int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
     track_interval_s  int  NOT NULL DEFAULT 120 CHECK (track_interval_s BETWEEN 30 AND 900),
-    track_min_move_m  int  NOT NULL DEFAULT 50,
+    track_min_move_m  int  NOT NULL DEFAULT 100,   -- save a point only after 100 m movement
     max_accuracy_m    int  NOT NULL DEFAULT 50,
     ta_rates          jsonb NOT NULL DEFAULT '{"Bike": 3.5, "Car": 9}',
     auto_punch_out    time NOT NULL DEFAULT '21:00',
