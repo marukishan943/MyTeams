@@ -5,9 +5,9 @@ It uses its **own fresh Supabase project** – nothing here touches the MyTeams 
 
 | Part | Where | What it does |
 |------|-------|--------------|
-| Database | `supabase/geo_rnd_schema.sql` | users, offices, attendance, route points, events, km calculation, security |
-| Test app | `app/` (Flutter, Android) | Punch In/Out with GPS + office check, background tracking, offline queue, "My day" map |
-| Admin web map | `web/index.html` (one file) | Live map, day route with stops/gaps, attendance, offices on map, settings |
+| Database | `supabase/geo_rnd_schema.sql` | users, attendance, route points, events, km calculation, security |
+| Test app | `app/` (Flutter, Android) | Punch In/Out with GPS (works anywhere, no geofence), background tracking, offline queue, "My day" map |
+| Admin web map | `web/index.html` (one file) | Live map, day route with stops/gaps, attendance, settings |
 
 The test app is called **"MyTeams Geo Test"** (`com.myteams.geo_rnd`), so it installs **next to** the real MyTeams app.
 
@@ -39,11 +39,10 @@ APK: `geo_rnd/app/build/app/outputs/flutter-apk/app-release.apk` → send to tes
 ## 3. Admin web map
 Open `geo_rnd/web/index.html` in Chrome (double-click), or drag the `web` folder onto app.netlify.com/drop for a link.
 Enter the TEST project URL + anon key once, sign in with the admin account.
-**Offices tab → click on the map** where the office is → name + radius.
 
 ## 4. How it works
-- **Punch In**: waits for a good GPS fix (≤ 30 m, max 20 s) → server checks distance to nearest office.
-  Inside → OK. Outside → asks a reason and flags it (or blocks, if Settings = block). Fake GPS → flagged/blocked.
+- **Punch In / Punch Out work from anywhere – no geofence, no offices.** The app waits for a good GPS fix
+  (≤ 30 m, max 20 s) and records time + location. Fake GPS is flagged for the admin (never blocked).
 - **Tracking**: a foreground service ("MyTeams – on duty" notification) checks location every 2 min (setting),
   saves a point only after ≥ 50 m movement, plus a heartbeat every 10 min while still.
   Points go into a phone database first and upload every 5 min / 20 points → **works offline**.
@@ -53,22 +52,21 @@ Enter the TEST project URL + anon key once, sign in with the admin account.
 - **Km**: ignores points worse than 50 m accuracy, fake GPS, movements < 50 m (standing jitter) and impossible jumps (> 150 km/h); straight lines × 1.1 for roads.
 - **Only "While using the app" location permission** is needed – no "Allow all the time".
 
-Tested here (local Postgres): security rules (staff can't see others, anon can only upload with a token), punch in/out rules, block/flag modes, auto punch-out, offline re-send without double counting, and km on a simulated 7.7 km drive with jitter, a bad-accuracy point, a jump and a fake-GPS point → **8.44 km vs 8.45 km expected**.
+Tested here (local Postgres): security rules (staff can't see others, anon can only upload with a token), punch in/out from anywhere, fake-GPS flag, no-location refused, auto punch-out, offline re-send without double counting, and km on a simulated 7.7 km drive with jitter, a bad-accuracy point, a jump and a fake-GPS point → **8.44 km vs 8.45 km expected**.
 Not tested yet: real phones (this is what the R&D is for).
 
 ## 5. Test checklist (fill one row per phone)
 | Test | How | Record |
 |------|-----|--------|
-| Normal day | Punch in at office, work, punch out | km vs bike/car odometer, gaps, upload delay |
+| Normal day | Punch in, work, punch out | km vs bike/car odometer, gaps, upload delay |
 | Battery | Full charge, duty 8 h, 2-min interval | battery % used (target < 10 %) |
 | Screen off | Phone in pocket 2 h | any gaps > 15 min? |
 | App swiped away | Remove app from recent apps | does the notification stay? points continue? |
 | No internet | Mobile data off 1 h while moving | points arrive after data on? km right? |
 | Phone restart | Restart while on duty | event `reboot`? tracking resumes? (see note) |
 | GPS off | Turn location off 10 min | `gps_off` / `gps_on` events, red dashed gap |
-| Fake GPS | Install a mock-location app, punch in | punch flagged/blocked, `mock` event |
+| Fake GPS | Install a mock-location app, punch in | punch flagged "fake GPS" on web, `mock` event |
 | Permission removed | Settings → app → Location → Don't allow | `permission_lost` event |
-| Outside punch | Punch in away from office | reason asked, flagged on web |
 | Forgot punch out | Leave on duty overnight | auto punch-out 9 pm (needs pg_cron) |
 
 Brands to test: **Xiaomi/Redmi, Vivo/Oppo/Realme, Samsung** – these kill background apps differently.
@@ -79,5 +77,5 @@ Use "Keep tracking running" in the app to turn off battery saving, and on Xiaomi
 on duty and restarts it); the restart shows as a gap. This is one of the things to measure.
 
 ## 6. After the R&D
-Record the results, choose settings (interval, block/flag, selfie or not), then build it into MyTeams as described in
+Record the results, choose settings (interval, selfie or not), then build it into MyTeams as described in
 `docs/GEO_TRACKING_PLAN.md` (company switch, isunsoil first). This folder is test-only and is never deployed.

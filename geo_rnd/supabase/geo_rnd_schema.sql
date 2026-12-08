@@ -10,7 +10,8 @@
 --   * The phone's tracking service uploads with a per-day random upload_token
 --     (geo_upload). It does not need the login session, so it keeps working when
 --     the app screen is closed and never fights the app over login refresh.
---   * Punch In decides inside/outside office on the SERVER, not the phone.
+--   * No geofence / offices: Punch In and Punch Out work from anywhere and just
+--     record time + location. Fake GPS is flagged (never blocked).
 --   * Distance (km) is calculated on the server, cleaned of jitter, bad accuracy,
 --     fake GPS and impossible jumps.
 -- =====================================================================================
@@ -52,11 +53,9 @@ DROP POLICY IF EXISTS "admin update" ON public.profiles;
 CREATE POLICY "admin update" ON public.profiles FOR UPDATE TO authenticated
     USING (public.is_admin()) WITH CHECK (public.is_admin());
 
--- ---------- 2. Settings (one row) and offices ---------------------------------------
+-- ---------- 2. Settings (one row) ---------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.geo_settings (
     id                int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
-    outside_punch     text NOT NULL DEFAULT 'flag' CHECK (outside_punch IN ('flag', 'block')),
-    default_radius_m  int  NOT NULL DEFAULT 200,
     track_interval_s  int  NOT NULL DEFAULT 120 CHECK (track_interval_s BETWEEN 30 AND 900),
     track_min_move_m  int  NOT NULL DEFAULT 50,
     max_accuracy_m    int  NOT NULL DEFAULT 50,
@@ -74,21 +73,6 @@ DROP POLICY IF EXISTS "admin update" ON public.geo_settings;
 CREATE POLICY "admin update" ON public.geo_settings FOR UPDATE TO authenticated
     USING (public.is_admin()) WITH CHECK (public.is_admin());
 
-CREATE TABLE IF NOT EXISTS public.geo_offices (
-    id         uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-    name       text NOT NULL,
-    lat        double precision NOT NULL CHECK (lat BETWEEN -90 AND 90),
-    lng        double precision NOT NULL CHECK (lng BETWEEN -180 AND 180),
-    radius_m   int CHECK (radius_m IS NULL OR radius_m BETWEEN 20 AND 5000),
-    created_at timestamptz NOT NULL DEFAULT now()
-);
-ALTER TABLE public.geo_offices ENABLE ROW LEVEL SECURITY;
-DROP POLICY IF EXISTS "read" ON public.geo_offices;
-CREATE POLICY "read" ON public.geo_offices FOR SELECT TO authenticated USING (true);
-DROP POLICY IF EXISTS "admin write" ON public.geo_offices;
-CREATE POLICY "admin write" ON public.geo_offices FOR ALL TO authenticated
-    USING (public.is_admin()) WITH CHECK (public.is_admin());
-
 -- ---------- 3. Attendance (one row per duty session) --------------------------------
 CREATE TABLE IF NOT EXISTS public.geo_attendance (
     id             uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -98,16 +82,13 @@ CREATE TABLE IF NOT EXISTS public.geo_attendance (
     in_lat         double precision,
     in_lng         double precision,
     in_accuracy_m  real,
-    in_office_id   uuid REFERENCES public.geo_offices(id) ON DELETE SET NULL,
-    in_office_name text,
-    in_distance_m  int,
-    in_status      text NOT NULL CHECK (in_status IN ('ok', 'outside', 'mock', 'no_office')),
-    in_reason      text,
-    out_at         timestamptz,
+    in_status      text NOT NULL CHECK (in_status IN ('ok', 'mock')),   -- mock = fake GPS at punch in
+    out_at        timestamptz,
     out_lat        double precision,
     out_lng        double precision,
     out_accuracy_m real,
-    out_auto       boolean NOT NULL DEFAULT false,
+    out_mocked     boolean NOT NULL DEFAULT false,
+    out_auto      boolean NOT NULL DEFAULT false,
     vehicle        text,
     device_info    text,
     upload_token   uuid NOT NULL DEFAULT gen_random_uuid(),
@@ -210,53 +191,37 @@ BEGIN
 END $$;
 
 -- ---------- 6. Punch In / Punch Out (called by the app, logged-in user) ---------------
+-- No geofence: works from anywhere, records time + location. Fake GPS is only flagged.
+DROP FUNCTION IF EXISTS public.geo_punch_in(float8, float8, real, boolean, text, text, text);
 CREATE OR REPLACE FUNCTION public.geo_punch_in(
     p_lat float8, p_lng float8, p_accuracy real, p_is_mocked boolean,
-    p_reason text DEFAULT NULL, p_vehicle text DEFAULT NULL, p_device text DEFAULT NULL)
+    p_vehicle text DEFAULT NULL, p_device text DEFAULT NULL)
 RETURNS json LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
     v_uid uuid := auth.uid();
     s geo_settings;
-    o record;
-    v_status text;
     v_att geo_attendance;
 BEGIN
     IF v_uid IS NULL THEN RAISE EXCEPTION 'Not signed in.'; END IF;
+    IF p_lat IS NULL OR p_lng IS NULL OR p_lat NOT BETWEEN -90 AND 90 OR p_lng NOT BETWEEN -180 AND 180 THEN
+        RAISE EXCEPTION 'Location is needed to punch in.';
+    END IF;
     IF EXISTS (SELECT 1 FROM geo_attendance WHERE user_id = v_uid AND out_at IS NULL) THEN
         RAISE EXCEPTION 'You are already punched in.';
     END IF;
     SELECT * INTO s FROM geo_settings WHERE id = 1;
 
-    SELECT g.id, g.name, geo_dist_m(p_lat, p_lng, g.lat, g.lng) AS dist,
-           coalesce(g.radius_m, s.default_radius_m) AS radius
-      INTO o FROM geo_offices g ORDER BY 3 LIMIT 1;
-
-    v_status := CASE
-        WHEN p_is_mocked THEN 'mock'
-        WHEN o.id IS NULL THEN 'no_office'
-        WHEN o.dist <= o.radius + least(coalesce(p_accuracy, 0), 100) THEN 'ok'
-        ELSE 'outside' END;
-
-    IF v_status IN ('outside', 'mock') AND s.outside_punch = 'block' THEN
-        RETURN json_build_object('ok', false, 'blocked', true, 'status', v_status,
-            'office', o.name, 'distance_m', round(o.dist));
-    END IF;
-    IF v_status = 'outside' AND coalesce(trim(p_reason), '') = '' THEN
-        RETURN json_build_object('ok', false, 'need_reason', true, 'status', v_status,
-            'office', o.name, 'distance_m', round(o.dist));
-    END IF;
-
-    INSERT INTO geo_attendance (user_id, work_date, in_lat, in_lng, in_accuracy_m, in_office_id, in_office_name,
-                                in_distance_m, in_status, in_reason, vehicle, device_info)
-    VALUES (v_uid, (now() AT TIME ZONE s.timezone)::date, p_lat, p_lng, p_accuracy, o.id, o.name,
-            round(o.dist), v_status, nullif(trim(p_reason), ''), nullif(trim(p_vehicle), ''), p_device)
+    INSERT INTO geo_attendance (user_id, work_date, in_lat, in_lng, in_accuracy_m, in_status, vehicle, device_info)
+    VALUES (v_uid, (now() AT TIME ZONE s.timezone)::date, p_lat, p_lng, p_accuracy,
+            CASE WHEN coalesce(p_is_mocked, false) THEN 'mock' ELSE 'ok' END,
+            nullif(trim(p_vehicle), ''), p_device)
     RETURNING * INTO v_att;
 
     INSERT INTO geo_points (attendance_id, user_id, recorded_at, lat, lng, accuracy_m, is_mocked, source)
     VALUES (v_att.id, v_uid, v_att.in_at, p_lat, p_lng, p_accuracy, coalesce(p_is_mocked, false), 'punch');
 
     RETURN json_build_object('ok', true, 'attendance_id', v_att.id, 'upload_token', v_att.upload_token,
-        'status', v_status, 'office', o.name, 'distance_m', round(o.dist), 'in_at', v_att.in_at,
+        'status', v_att.in_status, 'in_at', v_att.in_at,
         'interval_s', s.track_interval_s, 'min_move_m', s.track_min_move_m, 'max_accuracy_m', s.max_accuracy_m);
 END $$;
 
@@ -270,7 +235,8 @@ DECLARE
 BEGIN
     IF v_uid IS NULL THEN RAISE EXCEPTION 'Not signed in.'; END IF;
     UPDATE geo_attendance
-       SET out_at = now(), out_lat = p_lat, out_lng = p_lng, out_accuracy_m = p_accuracy
+       SET out_at = now(), out_lat = p_lat, out_lng = p_lng, out_accuracy_m = p_accuracy,
+           out_mocked = coalesce(p_is_mocked, false)
      WHERE user_id = v_uid AND out_at IS NULL
     RETURNING * INTO v_att;
     IF NOT FOUND THEN RAISE EXCEPTION 'You are not punched in.'; END IF;
@@ -331,7 +297,7 @@ END $$;
 CREATE OR REPLACE FUNCTION public.geo_live_staff()
 RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT coalesce(json_agg(row_to_json(x) ORDER BY x.full_name), '[]') FROM (
-        SELECT a.id AS attendance_id, a.user_id, pr.full_name, a.in_at, a.in_status, a.in_office_name,
+        SELECT a.id AS attendance_id, a.user_id, pr.full_name, a.in_at, a.in_status,
                a.vehicle, a.km_total,
                lp.recorded_at AS last_at, lp.lat, lp.lng, lp.accuracy_m, lp.speed_mps, lp.battery_pct, lp.is_mocked,
                (SELECT count(*) FROM geo_events e WHERE e.attendance_id = a.id
@@ -401,11 +367,11 @@ END $$;
 REVOKE ALL ON FUNCTION public.geo_calc_km(uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.geo_daily_maintenance() FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.geo_punch_in(float8, float8, real, boolean, text, text, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.geo_punch_in(float8, float8, real, boolean, text, text) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.geo_punch_out(float8, float8, real, boolean) FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.geo_live_staff() FROM PUBLIC, anon;
 REVOKE ALL ON FUNCTION public.geo_day_route(uuid, date) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.geo_punch_in(float8, float8, real, boolean, text, text, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.geo_punch_in(float8, float8, real, boolean, text, text) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_punch_out(float8, float8, real, boolean) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_live_staff() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_day_route(uuid, date) TO authenticated;

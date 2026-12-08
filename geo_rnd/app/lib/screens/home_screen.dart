@@ -130,35 +130,15 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (pos == null) return;
       final device = await _deviceInfo();
 
-      String? reason;
-      Map<String, dynamic> res;
-      while (true) {
-        res = Map<String, dynamic>.from(await _db.rpc('geo_punch_in', params: {
-          'p_lat': pos.latitude,
-          'p_lng': pos.longitude,
-          'p_accuracy': pos.accuracy,
-          'p_is_mocked': pos.isMocked,
-          'p_reason': reason,
-          'p_vehicle': _vehicle,
-          'p_device': device,
-        }) as Map);
-        if (res['need_reason'] == true) {
-          if (!mounted) return;
-          reason = await _askReason(res);
-          if (reason == null || reason.trim().isEmpty) {
-            setState(() => _message = 'Punch in cancelled.');
-            return;
-          }
-          continue;
-        }
-        break;
-      }
-      if (res['blocked'] == true) {
-        setState(() => _message = res['status'] == 'mock'
-            ? 'Fake GPS detected. Punch in is not allowed.'
-            : 'You are ${_dist(res['distance_m'])} from ${res['office']}. Punch in is only allowed at the office.');
-        return;
-      }
+      // no geofence: punch in works anywhere, location is just recorded
+      final res = Map<String, dynamic>.from(await _db.rpc('geo_punch_in', params: {
+        'p_lat': pos.latitude,
+        'p_lng': pos.longitude,
+        'p_accuracy': pos.accuracy,
+        'p_is_mocked': pos.isMocked,
+        'p_vehicle': _vehicle,
+        'p_device': device,
+      }) as Map);
       final started = await startTracking(
         token: res['upload_token'] as String,
         url: AppConfig.supabaseUrl,
@@ -167,12 +147,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         minMoveM: res['min_move_m'] as int,
       );
       setState(() {
-        _message = switch (res['status']) {
-          'ok' => 'Punched in at ${res['office']} (${_dist(res['distance_m'])}).',
-          'outside' => 'Punched in OUTSIDE office – flagged for review.',
-          'mock' => 'Punched in, but FAKE GPS was detected – flagged.',
-          _ => 'Punched in (no office set up yet).',
-        };
+        _message = res['status'] == 'mock'
+            ? 'Punched in, but FAKE GPS was detected – flagged for admin.'
+            : 'Punched in (location ±${pos.accuracy.round()} m).';
         if (started is ServiceRequestFailure) {
           _message = '${_message!}\n⚠ Tracking could not start: ${started.error}';
         }
@@ -226,29 +203,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<String?> _askReason(Map<String, dynamic> res) {
-    final c = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Outside office'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text('You are ${_dist(res['distance_m'])} from ${res['office']}. Why are you punching in here?'),
-          TextField(controller: c, autofocus: true, decoration: const InputDecoration(hintText: 'e.g. Direct customer visit')),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Punch in')),
-        ],
-      ),
-    );
-  }
-
-  static String _dist(Object? m) {
-    final v = (m as num?)?.toDouble() ?? 0;
-    return v >= 1000 ? '${(v / 1000).toStringAsFixed(1)} km' : '${v.round()} m';
-  }
-
   @override
   Widget build(BuildContext context) {
     final open = _open;
@@ -285,7 +239,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   if (onDuty) ...[
                     const SizedBox(height: 8),
                     Text('Since ${fmt.format(DateTime.parse(open['in_at'] as String).toLocal())}'),
-                    Text('Punch in: ${open['in_status']}${open['in_office_name'] != null ? ' · ${open['in_office_name']} (${_dist(open['in_distance_m'])})' : ''}'),
+                    if (open['in_status'] == 'mock')
+                      const Text('⚠ Fake GPS at punch in', style: TextStyle(color: Colors.red)),
                     Text('Distance so far: ${_svc['km'] ?? open['km_total'] ?? 0} km'),
                     Text('Vehicle: ${open['vehicle'] ?? '-'}'),
                   ],

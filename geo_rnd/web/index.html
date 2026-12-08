@@ -45,7 +45,6 @@
     <button data-tab="live" class="on">Live</button>
     <button data-tab="route">Day route</button>
     <button data-tab="att">Attendance</button>
-    <button data-tab="offices">Offices</button>
     <button data-tab="settings">Settings</button>
     <button id="logout">Sign out</button>
   </span>
@@ -84,7 +83,6 @@
         <label>Date <input id="attDate" type="date"></label>
         <button class="primary" id="loadAtt">Show</button>
       </div>
-      <div class="row" id="officeControls"><span class="muted">Click on the map to add an office at that point.</span></div>
       <div class="stats" id="stats"></div>
     </div>
     <div id="map"></div>
@@ -102,7 +100,7 @@ const ago = (t) => { const m = Math.round((Date.now() - new Date(t)) / 60000); r
 const dist = (a, b) => { const R = 6371000, r = (x) => x * Math.PI / 180; const dLat = r(b[0] - a[0]), dLng = r(b[1] - a[1]);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(r(a[0])) * Math.cos(r(b[0])) * Math.sin(dLng / 2) ** 2; return 2 * R * Math.asin(Math.min(1, Math.sqrt(h))); };
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const statusTag = (s) => `<span class="tag ${s === 'ok' ? 'ok' : s === 'mock' ? 'bad' : s === 'outside' ? 'warn' : 'grey'}">${esc(s)}</span>`;
+const statusTag = (s) => s === 'mock' ? '<span class="tag bad">fake GPS</span>' : '<span class="tag ok">ok</span>';
 
 function boot() {
   const url = store.get('geo.url'), key = store.get('geo.key');
@@ -130,7 +128,6 @@ async function start() {
   map = L.map('map').setView([22.3039, 70.8022], 12);
   L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '&copy; OpenStreetMap contributors' }).addTo(map);
   layer = L.layerGroup().addTo(map);
-  map.on('click', onMapClick);
   const { data } = await sb.from('profiles').select('id, full_name, role').order('full_name');
   staff = data || [];
   $('staff').innerHTML = staff.map((s) => `<option value="${s.id}">${esc(s.full_name)}</option>`).join('');
@@ -146,7 +143,6 @@ function setTab(t) {
   $('routeControls').classList.toggle('hidden', t !== 'route');
   $('liveControls').classList.toggle('hidden', t !== 'live');
   $('attControls').classList.toggle('hidden', t !== 'att');
-  $('officeControls').classList.toggle('hidden', t !== 'offices');
   $('map').classList.toggle('hidden', t === 'att' || t === 'settings');
   $('toolbar').classList.toggle('hidden', t === 'settings');
   $('stats').innerHTML = ''; $('table').innerHTML = ''; layer.clearLayers();
@@ -154,7 +150,6 @@ function setTab(t) {
   if (t === 'live') { loadLive(); liveTimer = setInterval(loadLive, 60000); }
   if (t === 'route') loadRoute();
   if (t === 'att') loadAttendance();
-  if (t === 'offices') loadOffices();
   if (t === 'settings') loadSettings();
   setTimeout(() => map.invalidateSize(), 50);
 }
@@ -204,8 +199,8 @@ async function loadRoute() {
     }
     P.forEach((p) => { all.push([p.lat, p.lng]); if (p.late_s != null) late.push(p.late_s); if (p.acc > 50) L.circleMarker([p.lat, p.lng], { radius: 3, color: '#ef6c00' }).bindTooltip(`±${Math.round(p.acc)} m`).addTo(layer); });
     s.points.filter((p) => p.mock).forEach((p) => L.circleMarker([p.lat, p.lng], { radius: 6, color: '#c62828' }).bindTooltip('FAKE GPS ' + fmtT(p.t)).addTo(layer));
-    if (a.in_lat) L.marker([a.in_lat, a.in_lng]).bindPopup(`<b>Punch in</b> ${fmtT(a.in_at)}<br>${esc(a.in_status)} ${a.in_office_name ? '· ' + esc(a.in_office_name) + ' (' + a.in_distance_m + ' m)' : ''}${a.in_reason ? '<br>Reason: ' + esc(a.in_reason) : ''}`).addTo(layer);
-    if (a.out_lat) L.marker([a.out_lat, a.out_lng]).bindPopup(`<b>Punch out</b> ${fmtT(a.out_at)}${a.out_auto ? ' (auto)' : ''}`).addTo(layer);
+    if (a.in_lat) L.marker([a.in_lat, a.in_lng]).bindPopup(`<b>Punch in</b> ${fmtT(a.in_at)} · ±${Math.round(a.in_accuracy_m || 0)} m${a.in_status === 'mock' ? '<br><b style="color:#c62828">FAKE GPS</b>' : ''}`).addTo(layer);
+    if (a.out_lat) L.marker([a.out_lat, a.out_lng]).bindPopup(`<b>Punch out</b> ${fmtT(a.out_at)}${a.out_auto ? ' (auto)' : ''}${a.out_mocked ? '<br><b style="color:#c62828">FAKE GPS</b>' : ''}`).addTo(layer);
     // stops: stayed within 100 m for 10+ minutes
     let i = 0;
     while (i < P.length) {
@@ -234,41 +229,19 @@ async function loadAttendance() {
   const { data, error } = await sb.from('geo_attendance').select('*, profiles(full_name)').eq('work_date', $('attDate').value).order('in_at');
   if (error) { $('table').textContent = error.message; return; }
   const dur = (a) => { const m = Math.round(((a.out_at ? new Date(a.out_at) : new Date()) - new Date(a.in_at)) / 60000); return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
-  $('table').innerHTML = data.length ? `<table><tr><th>Staff</th><th>In</th><th>Status</th><th>Office / distance</th><th>Reason</th><th>Out</th><th>Duty</th><th>Km</th><th>Vehicle</th><th>Device</th><th></th></tr>` +
+  const where = (lat, lng) => lat != null ? `<a target="_blank" href="https://www.google.com/maps?q=${lat},${lng}">map</a>` : '–';
+  $('table').innerHTML = data.length ? `<table><tr><th>Staff</th><th>In</th><th>GPS</th><th>In place</th><th>Out</th><th>Out place</th><th>Duty</th><th>Km</th><th>Vehicle</th><th>Device</th><th></th></tr>` +
     data.map((a) => `<tr><td>${esc(a.profiles?.full_name)}</td><td>${fmtT(a.in_at)}</td><td>${statusTag(a.in_status)}</td>
-      <td>${esc(a.in_office_name || '–')} ${a.in_distance_m != null ? '(' + a.in_distance_m + ' m)' : ''}</td><td>${esc(a.in_reason || '')}</td>
+      <td>${where(a.in_lat, a.in_lng)}</td>
       <td>${a.out_at ? fmtT(a.out_at) + (a.out_auto ? ' <span class="tag grey">auto</span>' : '') : '<span class="tag ok">on duty</span>'}</td>
+      <td>${where(a.out_lat, a.out_lng)}${a.out_mocked ? ' <span class="tag bad">mock</span>' : ''}</td>
       <td>${dur(a)}</td><td>${a.km_total ?? '–'}</td><td>${esc(a.vehicle || '')}</td><td class="muted">${esc(a.device_info || '')}</td>
       <td><button class="link" onclick="$('staff').value='${a.user_id}';$('date').value='${a.work_date}';setTab('route')">route</button></td></tr>`).join('') + '</table>'
     : '<p class="muted">No attendance on this date.</p>';
 }
 
-// ---------- Offices ----------
-async function loadOffices() {
-  layer.clearLayers();
-  const [{ data: offices }, { data: s }] = await Promise.all([sb.from('geo_offices').select('*').order('name'), sb.from('geo_settings').select('default_radius_m').single()]);
-  const pts = [];
-  offices.forEach((o) => {
-    const r = o.radius_m || s.default_radius_m; pts.push([o.lat, o.lng]);
-    L.circle([o.lat, o.lng], { radius: r, color: '#2e7d32', fillOpacity: .15 }).bindTooltip(`${esc(o.name)} (${r} m)`, { permanent: true }).addTo(layer);
-  });
-  if (pts.length) map.fitBounds(pts, { padding: [60, 60], maxZoom: 16 });
-  $('table').innerHTML = offices.length ? `<table><tr><th>Office</th><th>Location</th><th>Radius</th><th></th></tr>` + offices.map((o) =>
-    `<tr><td>${esc(o.name)}</td><td>${o.lat.toFixed(5)}, ${o.lng.toFixed(5)}</td><td>${o.radius_m || s.default_radius_m + ' (default)'} m</td>
-     <td><button class="link" onclick="delOffice('${o.id}')">delete</button></td></tr>`).join('') + '</table>' : '<p class="muted">No offices yet. Click the map where the office is.</p>';
-}
-async function onMapClick(e) {
-  if (tab !== 'offices') return;
-  const name = prompt('Office name for this point?'); if (!name) return;
-  const radius = parseInt(prompt('Allowed radius in metres (punch-in area)?', '200'), 10) || null;
-  const { error } = await sb.from('geo_offices').insert({ name, lat: e.latlng.lat, lng: e.latlng.lng, radius_m: radius });
-  if (error) alert(error.message); loadOffices();
-}
-window.delOffice = async (id) => { if (!confirm('Delete this office?')) return; const { error } = await sb.from('geo_offices').delete().eq('id', id); if (error) alert(error.message); loadOffices(); };
-
 // ---------- Settings ----------
 const SETTINGS = [
-  ['outside_punch', 'Outside office punch-in', ['flag', 'block']], ['default_radius_m', 'Default office radius (m)'],
   ['track_interval_s', 'Seconds between location checks (30–900)'], ['track_min_move_m', 'Ignore movement smaller than (m)'],
   ['max_accuracy_m', 'Ignore points less accurate than (m)'], ['auto_punch_out', 'Auto punch-out time'],
   ['retention_days', 'Keep route points (days)'], ['timezone', 'Time zone']];
@@ -280,7 +253,7 @@ async function loadSettings() {
     `<label>Travel allowance ₹/km (JSON) <input id="s_ta_rates" size="30" value='${esc(JSON.stringify(s.ta_rates))}'></label><button class="primary" id="saveSettings">Save</button></div><p id="setMsg" class="muted"></p>`;
   $('saveSettings').onclick = async () => {
     const upd = {}; SETTINGS.forEach(([k]) => upd[k] = $('s_' + k).value);
-    ['default_radius_m', 'track_interval_s', 'track_min_move_m', 'max_accuracy_m', 'retention_days'].forEach((k) => upd[k] = parseInt(upd[k], 10));
+    ['track_interval_s', 'track_min_move_m', 'max_accuracy_m', 'retention_days'].forEach((k) => upd[k] = parseInt(upd[k], 10));
     try { upd.ta_rates = JSON.parse($('s_ta_rates').value); } catch { $('setMsg').textContent = 'Travel allowance must be JSON like {"Bike":3.5}'; return; }
     upd.updated_at = new Date().toISOString();
     const { error } = await sb.from('geo_settings').update(upd).eq('id', 1);

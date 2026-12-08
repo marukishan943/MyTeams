@@ -10,14 +10,14 @@ Cost target: **free** — no Google Maps key, no paid APIs. Maps use OpenStreetM
 
 | # | Feature | Who uses it | Switch (`company_settings.feature_flags`) |
 |---|---------|-------------|------------------------------------------|
-| 1 | **Geo attendance** – Punch In / Punch Out with GPS, office geofence, optional selfie | Staff (app), Admin/Manager (web) | `geo_attendance` |
+| 1 | **Geo attendance** – Punch In / Punch Out with GPS from anywhere (**no geofence**), optional selfie | Staff (app), Admin/Manager (web) | `geo_attendance` |
 | 2 | **Visit check-in** – lead/customer visit saves GPS and checks distance from the lead's location | Staff (app), Admin/Manager (web) | `geo_visits` |
 | 3 | **Route tracking** – location every few minutes, **only between Punch In and Punch Out** | Staff (app), Admin/Manager (web) | `geo_tracking` (needs `geo_attendance`) |
 | 4 | **Live map + day timeline** – who is where now, route of any day, stops, km | Admin/Manager (web) | part of `geo_tracking` |
 | 5 | **Travel allowance** – daily km × rate, auto-created as a *Pending* Travel expense | Staff, Admin (approves) | `geo_travel_allowance` (needs `geo_tracking`) |
 | 6 | **Fake-GPS / tamper alerts** – mock location, GPS off, permission removed, tracking gaps | Admin/Manager | always on with `geo_tracking` |
 
-What UpTeams has that we match: geo attendance, geofence, live tracking, route history, distance, visit check-in with location, visits map.
+What UpTeams has that we match: geo attendance, live tracking, route history, distance, visit check-in with location, visits map.
 Where we go further: fake-GPS detection, tracking-gap alerts, automatic travel allowance into Expenses, staff can see their own timeline.
 
 ---
@@ -30,9 +30,7 @@ Staff opens app ──► Dashboard "Punch In" card
    ├─ first time: explanation screen ("we track location only while you are on duty") → permission
    ├─ get GPS fix (high accuracy, wait up to 20 s for accuracy ≤ 50 m)
    ├─ mock-location check (Android reports fake GPS apps)
-   ├─ distance to nearest office / allowed place
-   │     inside radius  → Punch In OK
-   │     outside radius → BLOCK or ALLOW + FLAG (company setting) with a reason box
+   ├─ NO geofence: works from anywhere, time + location are recorded
    ├─ optional selfie (company setting)
    └─ Punch In saved → tracking service starts (notification "MyTeams – on duty")
 
@@ -61,8 +59,6 @@ All new tables get `company_id uuid NOT NULL DEFAULT public.current_company_id()
 
   | key | default | meaning |
   |-----|---------|---------|
-  | `outside_punch` | `"flag"` | `"block"` or `"flag"` when punching outside a geofence |
-  | `default_radius_m` | `200` | geofence radius if the office has none |
   | `selfie_on_punch` | `false` | require a selfie at Punch In |
   | `track_interval_s` | `120` | seconds between points |
   | `track_min_move_m` | `50` | ignore movement smaller than this |
@@ -72,13 +68,12 @@ All new tables get `company_id uuid NOT NULL DEFAULT public.current_company_id()
   | `retention_days` | `30` | raw route points kept this long (see §10, Supabase free plan) |
   | `selfie_keep_days` | `60` | punch selfies deleted after this |
 
-- `company_offices.geofence_radius_m int` (nullable) — `latitude`/`longitude` already exist.
 
 ### 3.2 New tables
 **`geo_attendance`** — one row per staff per day
 `id, company_id, user_id, staff_name, work_date,`
-`in_at, in_lat, in_lng, in_accuracy_m, in_office_id, in_distance_m, in_status ('ok'|'outside'|'mock'), in_reason, in_photo_url,`
-`out_at, out_lat, out_lng, out_accuracy_m, out_status, out_auto boolean,`
+`in_at, in_lat, in_lng, in_accuracy_m, in_status ('ok'|'mock'), in_photo_url,`
+`out_at, out_lat, out_lng, out_accuracy_m, out_mocked boolean, out_auto boolean,`
 `vehicle, km_total numeric, km_status ('pending'|'calculated'), expense_id,`
 `review_status ('none'|'approved'|'rejected'), reviewed_by, review_note, created_at, updated_at`
 Unique: `(company_id, user_id, work_date)`.
@@ -101,7 +96,7 @@ Index `(user_id, recorded_at)`. Volume ≈ 300 points/staff/day ≈ 60 KB/staff/
 - **Update:** staff can update only their own open day (punch-out); review fields only via a function that checks admin/manager.
 - **Delete:** nobody from the app (points expire by retention job only).
 - Database functions (SECURITY DEFINER, checked like the platform functions):
-  - `geo_punch_in(...)`, `geo_punch_out(...)` – server re-checks geofence distance (the phone can't fake the decision)
+  - `geo_punch_in(...)`, `geo_punch_out(...)` – record time + location, flag fake GPS (no geofence)
   - `geo_calc_day_km(attendance_id)` – cleaned distance (see §5)
   - `geo_live_staff()` – last point per on-duty staff the caller may see
   - `geo_day_route(user_id, date)` – points + stops + visits for the timeline
@@ -136,7 +131,7 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
 
 ### 4.3 Screens / changes
 1. **Dashboard punch card** (`dashboard_screen.dart`, only when `geo_attendance` is on): status, Punch In/Out button, time on duty, today's km.
-2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → result (inside/outside office, distance) → reason box if outside → selfie if required → vehicle choice if TA is on.
+2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → selfie if required → vehicle choice if TA is on.
 3. **Tracking service** (`lib/features/geo/tracking_service.dart`): starts on Punch In, restarts after phone reboot if still punched in, writes to `sqflite`, uploads every 5 min / 20 points, logs `gps_off`, `mock`, `permission_lost` events, stops on Punch Out.
 4. **Visit check-in** (`add_visit_screen.dart`): takes a fix on start and end, shows "At lead location ✓ (45 m)" or "Away (2.3 km)". If the lead has no `lat_long`, offers **"Save this as the lead's location"**.
 5. **My Day** (`lib/features/geo/my_day_screen.dart`): staff's own map/timeline, km, visits — transparency for staff.
@@ -166,12 +161,11 @@ New sidebar module **"Field Tracking"** (shown when switch on + role right). Map
 |-----|---------------|
 | **Live map** | every on-duty staff as a pin: green = moving, blue = still, grey = no update > 15 min, red = alert. Click → last update, battery, today's km, open timeline. Refresh every 60 s. |
 | **Timeline** | pick staff + date → route line, numbered stops (stayed > 10 min), punch in/out pins, visit pins (✓ at location / ⚠ away), gaps shown dashed, slider to replay the day, total km. |
-| **Attendance** | daily register: in/out time, office, status, km, flags. Filter "Needs review". Approve / Reject with note. Excel export. |
-| **Alerts** | fake GPS, GPS off, permission removed, tracking gaps, punches outside office. |
+| **Attendance** | daily register: in/out time, in/out place (map link), fake-GPS flag, km. Filter "Needs review". Approve / Reject with note. Excel export. |
+| **Alerts** | fake GPS, GPS off, permission removed, tracking gaps. |
 | **Reports** | monthly per staff: days present, late punches, km, travel allowance, visits at location %. Excel/PDF export. |
 
 Also:
-- **Settings → Offices:** click on the map to set office location, drag a circle for radius.
 - **Settings → Geo settings panel:** the `geo_settings` values in §3.1 with plain labels.
 - **Lead / Customer detail:** visits list shows the location badge and a map link.
 - **Quick Questions bot:** "Who is on duty now?", "Today's km by staff", "Visits away from lead location this week".
@@ -182,7 +176,7 @@ Also:
 
 | Phase | Delivers | Main work | Rough effort |
 |-------|----------|-----------|--------------|
-| **1. Geo attendance** | Punch In/Out with GPS + geofence + selfie, Attendance tab on web, offices on map | SQL (settings, `geo_attendance`, punch functions), punch card + flow in app, web Attendance + office map | 4–5 days |
+| **1. Geo attendance** | Punch In/Out with GPS (no geofence) + selfie, Attendance tab on web | SQL (settings, `geo_attendance`, punch functions), punch card + flow in app, web Attendance | 4–5 days |
 | **2. Visit check-in** | GPS on lead visits, distance badge, "save as lead location" | `lead_visits` columns, visit screen, lead detail badge | 2 days |
 | **3. Route tracking** | Foreground service, offline queue, events, live map, timeline | `geo_points`, `geo_events`, tracking service, battery help screen, web Live map + Timeline | 6–8 days |
 | **4. Distance + travel allowance** | Daily km, auto Pending Travel expense, monthly report | km function, `expenses.attendance_id`, Reports tab | 3 days |
@@ -194,7 +188,7 @@ Each phase is usable on its own and can go live for isunsoil before the next sta
 
 ## 8. Testing plan
 - Real phones, at least one **Xiaomi/Redmi** and one **Samsung** (battery killers differ), Android 10 → 15.
-- Cases: punch inside/outside office, no internet all day then reconnect, screen off 2 hours, phone restart while on duty, GPS switched off, fake-GPS app on, permission removed mid-day, punch-out forgotten (auto punch-out).
+- Cases: no internet all day then reconnect, screen off 2 hours, phone restart while on duty, GPS switched off, fake-GPS app on, permission removed mid-day, punch-out forgotten (auto punch-out).
 - Battery check: full duty day should cost **< 10 %** battery with 2-min interval.
 - Compare calculated km with a known drive (target within ±10 %).
 - RLS check: staff cannot read another staff's points; manager sees only team; company A never sees company B.
@@ -236,7 +230,7 @@ Watch out: free projects have **no automatic backups**, and the 500 MB is shared
 ---
 
 ## 11. Decisions needed from you
-1. Outside-office punch: **block** or **allow but flag**?
+1. ~~Geofence~~ – decided: **no geofence**, punch in/out from anywhere.
 2. Selfie at Punch In: yes / no?
 3. Tracking interval: 2 min (default), 5 min (lighter), or 1 min (more exact)?
 4. Travel allowance rates per vehicle (Bike / Car / other)?
