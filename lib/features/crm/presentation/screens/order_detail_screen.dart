@@ -54,6 +54,8 @@ class _OrderDetailScreenState extends State<OrderDetailScreen>
   void initState() {
     super.initState();
     _currentOrder = widget.order;
+    // the list may have shown remembered data: read this document's latest status and payments
+    _reloadOrder();
     _tabController = TabController(length: 2, vsync: this);
     _tabController.addListener(() {
       setState(() {

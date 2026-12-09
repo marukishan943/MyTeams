@@ -43,17 +43,29 @@ class _DispatchScreenState extends State<DispatchScreen> {
     _load();
   }
 
+  /// a load is running: thin line at the top
+  bool _busy = true;
+
+  /// whether the company sends courier details (third "Complete" tab) — a setting, kept so the tabs don't jump while loading
+  static bool _lastNotify = false;
+
   Future<void> _load() async {
+    if (mounted) setState(() => _busy = true);
     try {
       final b = await DispatchService.loadBoard();
       if (!mounted) return;
+      _lastNotify = b.notify;
       setState(() {
         _board = b;
         _error = null;
+        _busy = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _error = 'Could not load the dispatch list.');
+      setState(() {
+        _error = 'Could not load the dispatch list.';
+        _busy = false;
+      });
     }
   }
 
@@ -154,7 +166,9 @@ class _DispatchScreenState extends State<DispatchScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final b = _board;
+    final loaded = _board;
+    // while loading: the page as it will look, counts at 0 (they count up when the data arrives)
+    final b = loaded ?? DispatchBoard(orders: const [], contacts: const {}, warehouses: const {}, notify: _lastNotify);
     return Scaffold(
       backgroundColor: const Color(0xFFF4F5FA),
       appBar: AppBar(
@@ -163,13 +177,26 @@ class _DispatchScreenState extends State<DispatchScreen> {
         title: const Text('Dispatch', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
         actions: [IconButton(icon: const Icon(Icons.refresh), onPressed: _load)],
       ),
-      body: b == null
+      body: loaded == null && _error != null
           ? Center(
-              child: _error != null
-                  ? Text(_error!, style: const TextStyle(color: Colors.red))
-                  : const SkeletonList(count: 5),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: Colors.grey)),
+                const SizedBox(height: 12),
+                ElevatedButton(
+                  style: ElevatedButton.styleFrom(backgroundColor: _kBlue, foregroundColor: Colors.white),
+                  onPressed: () {
+                    setState(() => _error = null);
+                    _load();
+                  },
+                  child: const Text('Retry'),
+                ),
+              ]),
             )
           : Column(children: [
+              // thin line while a refresh runs (the first load shows the loader in the middle)
+              LoadingLine(loading: _busy && loaded != null),
               Container(
                 color: Colors.white,
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 10),
@@ -221,7 +248,7 @@ class _DispatchScreenState extends State<DispatchScreen> {
                   ]),
                 ]),
               ),
-              Expanded(child: _listView(b)),
+              Expanded(child: loaded == null ? const PageLoader(label: 'Loading dispatch…') : _listView(loaded)),
             ]),
     );
   }
@@ -242,7 +269,8 @@ class _DispatchScreenState extends State<DispatchScreen> {
             border: Border.all(color: active ? tone : Colors.grey.shade300),
           ),
           alignment: Alignment.center,
-          child: Text('$text  $n',
+          child: CountUp(n,
+              format: (v) => '$text  ${v.round()}',
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13, color: active ? Colors.white : Colors.black54)),
         ),
       ),

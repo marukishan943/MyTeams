@@ -238,7 +238,7 @@ class _CustomersScreenState extends State<CustomersScreen> {
             child: BlocBuilder<CustomerBloc, CustomerState>(
               builder: (context, state) {
                 if (state is CustomerLoading || state is CustomerInitial) {
-                  return const SkeletonList();
+                  return const PageLoader(label: 'Loading customers…');
                 }
 
                 if (state is CustomerError) {

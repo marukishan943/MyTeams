@@ -48,6 +48,15 @@ class _SalesScreenState extends State<SalesScreen>
     super.dispose();
   }
 
+  /// what the screen shows before the data arrives: nothing yet, 0 everywhere
+  static final _loadingData = SalesLoaded(
+    orders: const [],
+    invoices: const [],
+    proformaInvoices: const [],
+    leadNames: const {},
+    sync: SalesSync.updating,
+  );
+
   /// lead or customer name of a document, else the name saved on it
   static String _partyName(LeadOrder o, Map<String, String> names) =>
       names[o.leadId] ?? names[o.customerId] ?? (o.referenceName.isNotEmpty ? o.referenceName : 'Unknown');
@@ -170,9 +179,6 @@ class _SalesScreenState extends State<SalesScreen>
           body: NotificationListener<UserScrollNotification>(
             onNotification: _fab.onScroll,
             child: () {
-            if (state is SalesLoading || state is SalesInitial) {
-              return const SkeletonList();
-            }
             if (state is SalesError) {
               return Center(
                 child: Column(
@@ -199,7 +205,10 @@ class _SalesScreenState extends State<SalesScreen>
                 ),
               );
             }
-            if (state is SalesLoaded) {
+            if (state is SalesLoaded || state is SalesLoading || state is SalesInitial) {
+              // while loading: the same tabs, Stats at 0 (they count up when the data arrives), loader in the middle of the lists
+              final loaded = state is SalesLoaded ? state : null;
+              final shown = loaded ?? _loadingData;
               // Apply filters
               List<LeadOrder> filterOrders(List<LeadOrder> orders) {
                 return orders.where((o) {
@@ -210,21 +219,35 @@ class _SalesScreenState extends State<SalesScreen>
                 }).toList();
               }
 
-              final filteredProforma = filterOrders(state.proformaInvoices);
-              final filteredInvoices = filterOrders(state.invoices);
-              final filteredOrders = filterOrders(state.orders);
+              final filteredProforma = filterOrders(shown.proformaInvoices);
+              final filteredInvoices = filterOrders(shown.invoices);
+              final filteredOrders = filterOrders(shown.orders);
 
-              return TabBarView(
-                controller: _tabController,
-                children: [
-                  _buildStatsTab(state, filteredProforma, filteredInvoices, filteredOrders),
-                  _buildListTab(filteredProforma, state.leadNames),
-                  _buildListTab(filteredInvoices, state.leadNames),
-                  _buildListTab(filteredOrders, state.leadNames),
-                  _buildPaymentsTab(state, filteredProforma, filteredInvoices, filteredOrders),
-                  _buildInventoryTab(),
-                ],
-              );
+              return Column(children: [
+                // the thin line only for a refresh; the first load shows the loader in the middle
+                _SyncBar(state: loaded ?? shown.withSync(SalesSync.live), onRetry: () => context.read<SalesBloc>().add(RefreshSales())),
+                Expanded(
+                  child: TabBarView(
+                    controller: _tabController,
+                    children: [
+                      _buildStatsTab(shown, filteredProforma, filteredInvoices, filteredOrders),
+                      if (loaded == null) ...const [
+                        PageLoader(label: 'Loading proforma invoices…'),
+                        PageLoader(label: 'Loading invoices…'),
+                        PageLoader(label: 'Loading orders…'),
+                        PageLoader(label: 'Loading payments…'),
+                      ]
+                      else ...[
+                        _buildListTab(filteredProforma, loaded.leadNames),
+                        _buildListTab(filteredInvoices, loaded.leadNames),
+                        _buildListTab(filteredOrders, loaded.leadNames),
+                        _buildPaymentsTab(loaded, filteredProforma, filteredInvoices, filteredOrders),
+                      ],
+                      _buildInventoryTab(),
+                    ],
+                  ),
+                ),
+              ]);
             }
             return const SizedBox.shrink();
           }(),
@@ -359,7 +382,9 @@ class _SalesScreenState extends State<SalesScreen>
                   children: [
                     Text(label, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Color(0xFF212121))),
                     const SizedBox(height: 2),
-                    Text('$count document${count == 1 ? '' : 's'}', style: const TextStyle(fontSize: 12.5, color: Color(0xFF757575))),
+                    CountUp(count,
+                        format: (v) => '${v.round()} document${v.round() == 1 ? '' : 's'}',
+                        style: const TextStyle(fontSize: 12.5, color: Color(0xFF757575))),
                   ],
                 ),
               ),
@@ -991,4 +1016,63 @@ class _PaymentItem {
   final String leadName;
 
   _PaymentItem(this.payment, this.order, this.leadName);
+}
+
+/// Says when the Sales data on screen may not be the latest: a thin moving line while it updates,
+/// and an amber strip with the time of the data shown (and Retry) when it could not be updated.
+class _SyncBar extends StatelessWidget {
+  final SalesLoaded state;
+  final VoidCallback onRetry;
+  const _SyncBar({required this.state, required this.onRetry});
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget child = switch (state.sync) {
+      SalesSync.live => const SizedBox(key: ValueKey('live'), width: double.infinity),
+      SalesSync.updating => const LinearProgressIndicator(
+          key: ValueKey('updating'),
+          minHeight: 2,
+          color: _kPrimaryBlue,
+          backgroundColor: Color(0xFFE0E7FF),
+        ),
+      SalesSync.failed => Material(
+          key: const ValueKey('failed'),
+          color: const Color(0xFFFFF7ED),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 6, 4, 6),
+            child: Row(children: [
+              const Icon(Icons.cloud_off_rounded, size: 18, color: Color(0xFFB45309)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  "Couldn't update — showing data from ${_when(state.loadedAt)}",
+                  style: const TextStyle(fontSize: 12.5, color: Color(0xFF92400E), fontWeight: FontWeight.w500),
+                ),
+              ),
+              TextButton(
+                onPressed: onRetry,
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFFB45309),
+                  visualDensity: VisualDensity.compact,
+                  textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                ),
+                child: const Text('Retry'),
+              ),
+            ]),
+          ),
+        ),
+    };
+    return AnimatedSize(
+      duration: Motion.fast,
+      curve: Motion.curve,
+      alignment: Alignment.topCenter,
+      child: AnimatedSwitcher(duration: Motion.fast, child: child),
+    );
+  }
+
+  static String _when(DateTime t) {
+    final now = DateTime.now();
+    final sameDay = t.year == now.year && t.month == now.month && t.day == now.day;
+    return sameDay ? DateFormat('h:mm a').format(t) : DateFormat('d MMM, h:mm a').format(t);
+  }
 }

@@ -470,7 +470,7 @@ class _LeadsScreenState extends State<LeadsScreen>
             color: _kPrimaryBlue,
             onRefresh: () async => _reloadAll(),
             child: leads.isEmpty && p.loading
-                ? const SkeletonList()
+                ? const PageLoader(label: 'Loading leads…')
                 : leads.isEmpty && !p.loading
                 ? ListView(
                     physics: const AlwaysScrollableScrollPhysics(),

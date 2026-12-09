@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 import 'core/config/supabase_config.dart';
 import 'core/di/injection_container.dart';
 import 'core/router/app_router.dart';
+import 'core/services/notification_service.dart';
 import 'core/services/supabase_keep_alive_service.dart';
 import 'features/auth/presentation/bloc/auth_bloc.dart';
 import 'features/auth/presentation/bloc/auth_state.dart';
@@ -22,8 +23,19 @@ void main() async {
 
   await initDI();
 
+  // reminders for tasks / follow-ups (planned on the phone)
+  await NotificationService.instance.init();
+  NotificationService.instance.onOpen = (route) {
+    if (Supabase.instance.client.auth.currentUser != null) appRouter.push(route);
+  };
+  // back to the app: plan the reminders again from the latest tasks
+  _lifecycle = AppLifecycleListener(onResume: NotificationService.instance.syncSoon);
+
   runApp(const MyTeamsApp());
 }
+
+// ignore: unused_element
+AppLifecycleListener? _lifecycle;
 
 class MyTeamsApp extends StatelessWidget {
   const MyTeamsApp({super.key});
@@ -35,6 +47,8 @@ class MyTeamsApp extends StatelessWidget {
       child: BlocListener<AuthBloc, AuthState>(
         listenWhen: (prev, next) => next is Unauthenticated,
         listener: (context, state) {
+          // signed out: no reminders of this user may ring on the phone any more
+          NotificationService.instance.clear();
           const open = ['/', '/login', '/forgot-password', '/otp', '/reset-password', '/success'];
           final path = appRouter.routerDelegate.currentConfiguration.uri.path;
           if (!open.contains(path)) appRouter.go('/login');
