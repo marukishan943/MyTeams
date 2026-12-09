@@ -13,6 +13,42 @@ The test app is called **"MyTeams Geo Test"** (`com.myteams.geo_rnd`), so it ins
 
 ---
 
+## 0. Setup with Claude Code on the laptop (Supabase CLI) – step list for Claude
+Do these in order, on the laptop, in this repo on branch `geo-tracking-rnd`. Sections 1–3 below are the same steps done by hand.
+
+**Rules (must follow):**
+- Create a **new, separate** project `myteams-geo-test`. **Never** run anything from `geo_rnd/` in the MyTeams project, and never pause, change or delete any existing project.
+- Use only the **anon / publishable** key. Never use, print or save the **service_role / secret** key.
+- `geo_rnd/app/geo_rnd.env.json` and the database password must **never** be committed or pasted in chat.
+- Ask the user before upgrading Flutter, and before anything that would cost money.
+
+**Steps:**
+1. `git fetch origin && git checkout geo-tracking-rnd && git pull`
+2. `npx supabase login` → the browser opens → the user logs in with their Supabase account.
+3. `npx supabase orgs list` → pick the user's organization id (ask if there is more than one).
+4. Make a strong database password and give it to the user to keep (password manager), then:
+   `npx supabase projects create myteams-geo-test --org-id <ORG_ID> --region ap-south-1 --db-password <PASSWORD>`
+   (ap-south-1 = Mumbai). If it fails because the free plan allows only 2 active projects: **stop and ask the user**.
+5. `npx supabase projects list` → note the project **ref**; wait until the project is healthy (a few minutes).
+6. **Run the schema** `geo_rnd/supabase/geo_rnd_schema.sql` on the NEW project:
+   - with the CLI if it can run a file on the remote database (check `npx supabase --help`; e.g. `init` + `link --project-ref <ref>`
+     + `db push` from a temporary folder **outside this repo** with the file as a migration), **or**
+   - open `https://supabase.com/dashboard/project/<ref>/sql/new` and ask the user to paste the whole file and press **Run**.
+   It is safe to run twice. Check: the tables `profiles, geo_settings, geo_attendance, geo_points, geo_events` exist.
+7. Ask the user to open `https://supabase.com/dashboard/project/<ref>/auth/providers` → **Email** → turn **off** "Confirm email" → Save.
+8. Auto punch-out at 9 pm: ask the user to turn on **pg_cron** at `https://supabase.com/dashboard/project/<ref>/database/extensions`,
+   then run in the SQL editor:
+   `SELECT cron.schedule('geo-maintenance', '*/15 * * * *', 'SELECT public.geo_daily_maintenance()');`
+9. `npx supabase projects api-keys --project-ref <ref>` → take the **anon** (or publishable) key only. Create
+   `geo_rnd/app/geo_rnd.env.json` (copy of `geo_rnd.env.example.json`) with `SUPABASE_URL = https://<ref>.supabase.co`
+   and that key. Check `git status` does **not** show this file.
+10. `flutter --version` must be **3.50 or newer** (else ask the user about `flutter upgrade`). Then:
+    `cd geo_rnd/app && flutter pub get && flutter build apk --release --dart-define-from-file=geo_rnd.env.json`
+11. Tell the user where the APK is (`geo_rnd/app/build/app/outputs/flutter-apk/app-release.apk`) and to **sign up first**
+    in the app (the first account becomes admin). Don't commit anything unless the user asks.
+
+---
+
 ## 1. Create the test Supabase project (5 min)
 1. supabase.com → **New project** (free plan allows 2 active projects; MyTeams is the first). Name it e.g. `myteams-geo-test`, region Mumbai.
 2. **Authentication → Sign In / Providers → Email** → turn **off** "Confirm email" (so testers can sign up instantly).
