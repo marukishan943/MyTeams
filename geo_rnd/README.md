@@ -81,7 +81,7 @@ Enter the TEST project URL + anon key once, sign in with the admin account.
   (≤ 30 m, max 20 s; an old cached location from before is not used) and records time + location.
   Fake GPS is flagged for the admin (never blocked).
 - **Tracking**: a foreground service ("MyTeams – on duty" notification) saves a point **every 100 m of movement**
-  (the phone's location service reports each 100 m; setting `track_min_move_m`). While standing still it saves one
+  and **at every corner** (reading every 2 s while moving; setting `track_min_move_m`). While standing still it saves one
   "still here" point every 10 min. A regular check (every 2 min) watches GPS on/off and permission and uploads.
   Points go into a phone database first and upload every 5 min / 20 points → **works offline**.
 - The service uploads with a **per-day token**, not the login, so it keeps working with the app closed.
@@ -102,7 +102,16 @@ The km is calculated **on the server** from the saved points (`geo_clean_points`
 | `jump` | would need more than 150 km/h |
 | `spike` | jumped far (> 250 m) and came straight back – one bad GPS reading |
 
-Counted pieces are straight lines × road correction (`road_factor`, default 1.05 – tune it against the odometer).
+Counted pieces are straight lines × road correction (`road_factor`, default 1.02 – tune it against the odometer).
+
+**Turns:** while moving, the phone takes a reading every 2 s and keeps one point per 100 m **plus a "turn" point at
+each real corner** (`lib/track_filter.dart`). Without these the line cuts across corners: in a city with a turn every
+150 m that lost ~20 % of the km; with them it is ~2 %. A corner must add ≥ 5 m to the distance, be off the straight
+line by more than its GPS error, be accurate (≤ 20 m) and only counts while moving (≥ 3.6 km/h) – so sitting
+indoors never creates corners. Simulated rides: `cd geo_rnd/app && flutter test` (straight, city grid, narrow lanes,
+curve, U-turn, sitting, weak readings).
+
+> Already created the test database with 1.05? Set **Road factor = 1.02** in the web page's Settings tab.
 The maps (web "Day route" and app "My day") draw the line **only through counted points**, so the line you see is
 exactly the route the km was calculated on. Skipped points are shown as small orange dots with the reason.
 

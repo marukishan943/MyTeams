@@ -67,8 +67,9 @@ CREATE TABLE IF NOT EXISTS public.geo_settings (
     updated_at        timestamptz NOT NULL DEFAULT now()
 );
 -- km = straight lines between points x road_factor. With a point every ~100 m the line already
--- follows the road, so only a small correction; tune it against a bike/car odometer during R&D.
-ALTER TABLE public.geo_settings ADD COLUMN IF NOT EXISTS road_factor numeric(4, 2) NOT NULL DEFAULT 1.05
+-- follows the road (the phone also saves a point at every corner), so only a small correction;
+-- tune it against a bike/car odometer during R&D.
+ALTER TABLE public.geo_settings ADD COLUMN IF NOT EXISTS road_factor numeric(4, 2) NOT NULL DEFAULT 1.02
     CHECK (road_factor BETWEEN 1 AND 1.5);
 INSERT INTO public.geo_settings (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 ALTER TABLE public.geo_settings ENABLE ROW LEVEL SECURITY;
@@ -123,13 +124,13 @@ CREATE TABLE IF NOT EXISTS public.geo_points (
     speed_mps     real,
     battery_pct   smallint,
     is_mocked     boolean NOT NULL DEFAULT false,
-    source        text NOT NULL DEFAULT 'track',   -- track = phone reported a ~100 m move | still = 10-min "still here" | punch
+    source        text NOT NULL DEFAULT 'track',   -- track = ~100 m move | turn = corner while moving | still = 10-min "still here" | punch
     received_at   timestamptz NOT NULL DEFAULT now(),
     UNIQUE (attendance_id, recorded_at)
 );
 CREATE INDEX IF NOT EXISTS geo_points_user_time ON public.geo_points (user_id, recorded_at);
 ALTER TABLE public.geo_points DROP CONSTRAINT IF EXISTS geo_points_source_check;
-ALTER TABLE public.geo_points ADD CONSTRAINT geo_points_source_check CHECK (source IN ('track', 'still', 'punch'));
+ALTER TABLE public.geo_points ADD CONSTRAINT geo_points_source_check CHECK (source IN ('track', 'turn', 'still', 'punch'));
 ALTER TABLE public.geo_points ENABLE ROW LEVEL SECURITY;
 DROP POLICY IF EXISTS "read self or admin" ON public.geo_points;
 CREATE POLICY "read self or admin" ON public.geo_points FOR SELECT TO authenticated
@@ -166,7 +167,8 @@ $$;
 -- Rules:
 --   * fake GPS and readings less accurate than max_accuracy_m are never used
 --   * not_moved: closer to the last used point than the two readings' combined accuracy
---     (min 40 m). For readings taken while STILL – a 10-min "still here" point, a punch, or a
+--     (min 40 m; min 15 m for a "turn" point – the phone saves those only at a real corner
+--     while moving, so the line follows the road round the corner instead of cutting it). For readings taken while STILL – a 10-min "still here" point, a punch, or a
 --     "move" slower than 0.3 m/s with no GPS speed – at least 150 m (and 2x combined accuracy).
 --     This removes indoor GPS wobble while sitting at a customer.
 --   * jump: faster than 150 km/h from the last used point
@@ -205,7 +207,8 @@ BEGIN
         ELSE
             d   := geo_dist_m(lats[a], lngs[a], lats[i], lngs[i]);
             dt  := extract(epoch FROM ts[i] - ts[a]);
-            thr := greatest(v_base, coalesce(accs[a], 0) + coalesce(accs[i], 0));
+            thr := greatest(CASE WHEN srcs[i] = 'turn' THEN 15 ELSE v_base END,
+                            coalesce(accs[a], 0) + coalesce(accs[i], 0));
             v_still := srcs[i] IN ('still', 'punch')
                        OR (dt > 0 AND d / dt < 0.3 AND coalesce(spds[i], 0) < 0.5);
             IF v_still THEN
@@ -318,7 +321,7 @@ BEGIN
 END $$;
 
 -- ---------- 7. Upload from the tracking service (no login needed, token only) ---------
--- p_points: [{"t":"2026-12-08T10:00:00Z","lat":..,"lng":..,"acc":..,"spd":..,"bat":..,"mock":false,"src":"move|still"}, ...]
+-- p_points: [{"t":"2026-12-08T10:00:00Z","lat":..,"lng":..,"acc":..,"spd":..,"bat":..,"mock":false,"src":"move|turn|still"}, ...]
 -- p_events: [{"t":"...","kind":"gps_off","detail":{...}}, ...]
 -- p_device_now: the phone's clock when sending. If it is more than 2 min off the server clock
 --   (time set by hand), every time in this upload is shifted by that difference, so the points
@@ -356,7 +359,7 @@ BEGIN
 
     INSERT INTO geo_points (attendance_id, user_id, recorded_at, lat, lng, accuracy_m, speed_mps, battery_pct, is_mocked, source)
     SELECT v_att.id, v_att.user_id, x.t + v_shift, x.lat, x.lng, x.acc, x.spd, x.bat, coalesce(x.mock, false),
-           CASE WHEN x.src = 'still' THEN 'still' ELSE 'track' END
+           CASE WHEN x.src IN ('still', 'turn') THEN x.src ELSE 'track' END
       FROM jsonb_to_recordset(coalesce(p_points, '[]'))
            AS x(t timestamptz, lat float8, lng float8, acc real, spd real, bat smallint, mock boolean, src text)
      WHERE x.t IS NOT NULL AND x.lat BETWEEN -90 AND 90 AND x.lng BETWEEN -180 AND 180

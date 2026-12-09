@@ -148,7 +148,7 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
 4. Ignore jitter — a move must be bigger than the two points' GPS errors together; while standing still
    ("still here" points, or slower than ~1 km/h) it must be ≥ 150 m, so hours indoors add no phantom km.
 5. Drop "spikes" — one reading that jumps > 250 m away and straight back.
-6. Sum straight-line (haversine) distances × **road factor** (setting, default 1.05; points every 100 m already follow the road).
+6. Sum straight-line (haversine) distances × **road factor** (setting, default 1.02). The phone saves a point every 100 m **and at every real corner** (reading every 2 s while moving), so the line follows the road; without corner points a city ride came out ~20 % short.
    The map line is drawn only through the points that were counted, so map = km.
    Phone clock wrong by > 2 min → the server corrects the point times (logged as `clock_wrong`).
    (Proven in the R&D: `geo_rnd/supabase/geo_rnd_schema.sql` → `geo_clean_points`, 16 automatic tests in `geo_rnd/supabase/tests/`.)

@@ -8,6 +8,8 @@ import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
+import 'track_filter.dart';
+
 /// Keys shared between the app screen and the tracking service (FlutterForegroundTask storage).
 class TrackKeys {
   static const token = 'geo.token';
@@ -26,7 +28,8 @@ class TrackCmd {
 /// Reply service → app after a flush (all waiting points sent, or no internet).
 const flushDoneKey = 'flush_done';
 
-/// Points are saved every ~100 m of movement (setting track_min_move_m). While standing still,
+/// Points are saved every ~100 m of movement (setting track_min_move_m) and at real corners in
+/// between (see TrackFilter), so the km follows the road. While standing still,
 /// one point every 10 minutes is saved so "not moving" can be told apart from "tracking stopped" (a gap).
 const _heartbeat = Duration(minutes: 10);
 
@@ -170,8 +173,8 @@ class TrackingHandler extends TaskHandler {
   DateTime? _lastMockEvent;
   DateTime? _lastFailEvent;
 
-  /// Last ACCURATE saved reading: the 100 m is measured from here (weak readings never move it).
-  Position? _anchor;
+  /// Decides which readings become points: every 100 m + corners (weak readings never count).
+  TrackFilter? _filter;
 
   /// When the last point (any kind) was saved – drives the 10-min "still here" point.
   DateTime _lastSavedAt = DateTime.now();
@@ -195,6 +198,7 @@ class TrackingHandler extends TaskHandler {
     _anon = await FlutterForegroundTask.getData<String>(key: TrackKeys.anon) ?? '';
     _minMoveM = await FlutterForegroundTask.getData<int>(key: TrackKeys.minMoveM) ?? 100;
     _maxAccM = await FlutterForegroundTask.getData<int>(key: TrackKeys.maxAccM) ?? 50;
+    _filter = TrackFilter(minMoveM: _minMoveM, maxAccM: _maxAccM);
     _queue = await PointQueue.open();
     if (_token == null) {
       // punched out meanwhile: send anything left over, then stop
@@ -240,15 +244,17 @@ class TrackingHandler extends TaskHandler {
     await _queue!.addEvent(t, {'t': DateTime.now().toUtc().toIso8601String(), 'kind': kind, 'detail': detail});
   }
 
-  // ---- distance-based points: the phone reports each time the person moved ~100 m ----
+  // ---- distance-based points: readings every ~2 s while moving; TrackFilter keeps one per
+  // 100 m plus the corners. (Asking the phone only every 100 m would hide the corners: the km
+  // line would cut across them, ~20 % short in a city with a turn every 150 m.)
 
   void _startStream() {
     if (_stream != null) return;
     _stream = Geolocator.getPositionStream(
       locationSettings: AndroidSettings(
         accuracy: LocationAccuracy.high,
-        distanceFilter: _minMoveM, // a new location only after moving this many metres
-        intervalDuration: const Duration(seconds: 5), // never faster than every 5 s
+        distanceFilter: 10, // nothing while standing still (less work, less wobble)
+        intervalDuration: const Duration(seconds: 2),
       ),
     ).listen((pos) => _onPosition(pos), onError: (Object e) {
       // GPS turned off / permission removed: the next regular check reports it and restarts the stream
@@ -271,54 +277,55 @@ class TrackingHandler extends TaskHandler {
     return DateTime.now().difference(pos.timestamp).inSeconds > 90;
   }
 
+  /// The point time is when the phone RECEIVED the reading (phone clock); the server corrects
+  /// a wrong phone clock at upload. The fix's own timestamp is not used: on some phones it is
+  /// satellite time, on others phone time, so it cannot be compared reliably.
+  static Fix _fix(Position pos) => Fix(
+        lat: pos.latitude,
+        lng: pos.longitude,
+        acc: pos.accuracy,
+        speed: pos.speed.isFinite && pos.speed >= 0 ? pos.speed : 0,
+        at: DateTime.now(),
+        mock: pos.isMocked,
+      );
+
   Future<void> _onPosition(Position pos) async {
-    if (_token == null || _queue == null) return;
+    if (_token == null || _queue == null || _filter == null) return;
     if (_isStale(pos)) return;
-    final good = pos.accuracy <= _maxAccM;
-    final a = _anchor;
-    if (good && a != null) {
-      // the phone's distance filter is approximate; ignore clearly smaller moves
-      final moved = Geolocator.distanceBetween(a.latitude, a.longitude, pos.latitude, pos.longitude);
-      if (moved < _minMoveM * 0.8) return;
+    final keep = _filter!.add(_fix(pos));
+    if (keep.isEmpty) return;
+    for (final (f, kind) in keep) {
+      // weak readings are kept (shown on the map as weak) but never count for km or corners
+      await _save(f, kind, f.acc > _maxAccM ? 'weak GPS ±${f.acc.round()} m' : (kind == 'turn' ? 'turn' : 'moved'));
     }
-    // weak readings are kept (shown on the map as weak) but never move the 100 m reference
-    await _save(pos, 'move', good ? 'moved' : 'weak GPS ±${pos.accuracy.round()} m');
     await _upload();
     await _report();
   }
 
-  /// [src]: 'move' (phone reported a ~100 m move) or 'still' (10-min "still here").
-  /// The point time is when the phone RECEIVED the reading (phone clock); the server corrects
-  /// a wrong phone clock at upload. The fix's own timestamp is not used: on some phones it is
-  /// satellite time, on others phone time, so it cannot be compared reliably.
-  Future<void> _save(Position pos, String src, String label) async {
+  /// [src]: 'move' (~100 m), 'turn' (corner while moving) or 'still' (10-min "still here").
+  Future<void> _save(Fix f, String src, String label) async {
     final now = DateTime.now();
-    if (pos.isMocked &&
-        (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
+    if (f.mock && (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
       _lastMockEvent = now;
-      await _event('mock', {'lat': pos.latitude, 'lng': pos.longitude});
+      await _event('mock', {'lat': f.lat, 'lng': f.lng});
     }
     int? bat;
     try {
       bat = await _battery.batteryLevel;
     } catch (_) {}
     await _queue!.addPoint(_token!, {
-      't': now.toUtc().toIso8601String(),
-      'lat': pos.latitude,
-      'lng': pos.longitude,
-      'acc': double.parse(pos.accuracy.toStringAsFixed(1)),
-      'spd': pos.speed.isFinite && pos.speed >= 0 ? double.parse(pos.speed.toStringAsFixed(2)) : 0,
+      't': f.at.toUtc().toIso8601String(),
+      'lat': f.lat,
+      'lng': f.lng,
+      'acc': double.parse(f.acc.toStringAsFixed(1)),
+      'spd': double.parse(f.speed.toStringAsFixed(2)),
       'bat': bat,
-      'mock': pos.isMocked,
+      'mock': f.mock,
       'src': src,
     });
     _lastSavedAt = now;
-    if (pos.accuracy <= _maxAccM) {
-      _anchor = pos;
-    } else {
-      _weak++;
-    }
-    _lastFixText = '${_hm(now)} · ±${pos.accuracy.round()} m · $label';
+    if (f.acc > _maxAccM) _weak++;
+    _lastFixText = '${_hm(f.at)} · ±${f.acc.round()} m · $label';
   }
 
   Future<void> _tick(DateTime now) async {
@@ -360,7 +367,9 @@ class TrackingHandler extends TaskHandler {
           );
           // the 100 m stream may have saved a point while we waited – then this one is not needed
           if (DateTime.now().difference(_lastSavedAt) >= _heartbeat && !_isStale(pos)) {
-            await _save(pos, 'still', 'still here');
+            final f = _fix(pos);
+            await _save(f, 'still', 'still here');
+            _filter?.saved(f);
           }
         } catch (e) {
           if (_lastFailEvent == null || now.difference(_lastFailEvent!) > const Duration(minutes: 10)) {

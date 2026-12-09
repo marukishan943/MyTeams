@@ -190,4 +190,22 @@ SELECT pg_temp.check('T14 map route = km route',
 SELECT pg_temp.check('T15 raw km sane', (SELECT km_raw < 10 FROM public.geo_attendance WHERE user_id = '00000000-0000-0000-0000-0000000000b1'),
        'km_raw=' || (SELECT km_raw FROM public.geo_attendance WHERE user_id = '00000000-0000-0000-0000-0000000000b1'));
 
+-- T16: city ride, zig-zag streets (150 m blocks, 1.2 km). The phone saves a point each 100 m AND a
+--      "turn" point at each corner => the server must keep the corners and give the true length.
+SELECT pg_temp.start_duty('2 hours', 22.3000, 70.8000) AS tok \gset
+SELECT public.geo_upload(:'tok', (SELECT jsonb_agg(jsonb_build_object(
+    't', now() - interval '2 hours' + make_interval(secs => x / 8.0),
+    'lat', 22.3000 + pg_temp.dlat(150 * ((floor(x / 150)::int + 1) / 2) + CASE WHEN floor(x / 150)::int % 2 = 0 THEN x - 150 * floor(x / 150) ELSE 0 END),
+    'lng', 70.8000 + pg_temp.dlng(150 * (floor(x / 150)::int / 2) + CASE WHEN floor(x / 150)::int % 2 = 1 THEN x - 150 * floor(x / 150) ELSE 0 END, 22.3),
+    'acc', 6, 'spd', 8, 'src', CASE WHEN x % 150 = 0 AND x % 100 <> 0 THEN 'turn' ELSE 'move' END) ORDER BY x)
+  FROM (SELECT 100 * i AS x FROM generate_series(1, 12) i UNION SELECT 150 * k FROM generate_series(1, 8) k) u)) \g /dev/null
+SELECT pg_temp.check('T16 city zig-zag with turn points', abs(pg_temp.km() - 1.20) <= 0.02, 'km=' || pg_temp.km() || ' expected 1.20 (corners kept)');
+
+-- T17: a "turn" reading while SITTING (no speed, wobble 18 m) must not add km
+SELECT pg_temp.start_duty('2 hours', 22.3000, 70.8000) AS tok \gset
+SELECT public.geo_upload(:'tok', (SELECT jsonb_agg(jsonb_build_object(
+    't', now() - interval '2 hours' + make_interval(mins => 10 * i),
+    'lat', 22.3000 + pg_temp.dlat(18 * (i % 2)), 'lng', 70.8000, 'acc', 10, 'spd', 0, 'src', 'turn')) FROM generate_series(1, 6) i)) \g /dev/null
+SELECT pg_temp.check('T17 turn points while sitting', pg_temp.km() <= 0.01, 'km=' || pg_temp.km() || ' expected 0');
+
 SELECT 'ALL ACCURACY TESTS PASSED';
