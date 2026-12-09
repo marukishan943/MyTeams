@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.myteams.geo_rnd"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 37 // permission_handler_android needs 37 (compile only; targetSdk unchanged)
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
