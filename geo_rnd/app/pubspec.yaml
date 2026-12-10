@@ -47,6 +47,7 @@ dependencies:
   http: ^1.6.0
   device_info_plus: ^13.3.0
   path: ^1.9.1
+  geocoding: ^5.1.0
 
 dev_dependencies:
   flutter_test:

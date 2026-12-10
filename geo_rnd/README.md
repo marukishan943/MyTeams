@@ -6,7 +6,7 @@ It uses its **own fresh Supabase project** – nothing here touches the MyTeams 
 | Part | Where | What it does |
 |------|-------|--------------|
 | Database | `supabase/geo_rnd_schema.sql` | users, attendance, route points, events, km calculation, security |
-| Test app | `app/` (Flutter, Android) | Punch In/Out with GPS (works anywhere, no geofence), background tracking, offline queue, "My day" map |
+| Test app | `app/` (Flutter, Android) | Punch In/Out with GPS (works anywhere, no geofence), background tracking, offline queue, tracking history (map, timeline, every coordinate with address), tracking health check |
 | Admin web map | `web/index.html` (one file) | Live map, day route with stops/gaps, attendance, settings |
 
 The test app is called **"MyTeams Geo Test"** (`com.myteams.geo_rnd`), so it installs **next to** the real MyTeams app.
@@ -90,6 +90,18 @@ Enter the TEST project URL + anon key once, sign in with the admin account.
   location; the server calculates km. Points that could not be sent (no internet) are sent later and the km is updated.
 - **Only "While using the app" location permission** is needed – no "Allow all the time".
 
+### Screens in the app
+- **Home**: Punch In/Out, a **tracking health** strip (green = ready; amber = something to fix → tap for the
+  list: GPS on, location permission, precise location, notifications, battery saving off, internet, phone time,
+  tracking running – each with a **Fix** button).
+- **Today's route** / **Tracking history** → last 30 days (admin: pick any staff), tap a day →
+  **route screen**: map with the route, start/end, numbered stops, dashed red where GPS was off; a slide-up panel with
+  - **Timeline**: punch in → travelled x km → stop (time, how long, address) → … → punch out, with GPS-off etc.
+  - **Points**: every saved coordinate – time, type (moving / turn / still / punch), address, lat/lng, accuracy, speed,
+    battery, and whether it counted in the km. Tap = show on map, long-press = copy coordinates.
+- Addresses come from the phone's own geocoder (free, no API key; needs internet).
+- Preview images of the screens: `cd app && flutter test test/screens_preview_test.dart --update-goldens` → `app/test/preview/`.
+
 ### How the km is kept accurate
 The km is calculated **on the server** from the saved points (`geo_clean_points` decides which points count,
 `geo_calc_km` adds them up). A point is **not counted** when:
@@ -112,7 +124,7 @@ indoors never creates corners. Simulated rides: `cd geo_rnd/app && flutter test`
 curve, U-turn, sitting, weak readings).
 
 > Already created the test database with 1.05? Set **Road factor = 1.02** in the web page's Settings tab.
-The maps (web "Day route" and app "My day") draw the line **only through counted points**, so the line you see is
+The maps (web "Day route" and the app's route screen) draw the line **only through counted points**, so the line you see is
 exactly the route the km was calculated on. Skipped points are shown as small orange dots with the reason.
 
 Other accuracy guards:

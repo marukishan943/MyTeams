@@ -49,3 +49,7 @@ app.*.map.json
 
 # test project keys (never commit)
 geo_rnd.env.json
+
+# screen previews from test/screens_preview_test.dart
+test/preview/
+test/failures/

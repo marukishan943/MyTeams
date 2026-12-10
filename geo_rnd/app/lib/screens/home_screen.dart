@@ -10,7 +10,9 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../config.dart';
 import '../location_helper.dart';
 import '../tracking_service.dart';
-import 'my_day_screen.dart';
+import 'health_sheet.dart';
+import 'history_screen.dart';
+import 'route_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -30,13 +32,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   String? _message;
   String _vehicle = 'Bike';
   Timer? _refresh;
+  List<HealthCheck>? _health;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     FlutterForegroundTask.addTaskDataCallback(_onServiceData);
-    _load();
+    _load().then((_) => _checkHealth());
     _refresh = Timer.periodic(const Duration(seconds: 30), (_) => _load(quiet: true));
   }
 
@@ -50,7 +53,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _load(quiet: true);
+    if (state == AppLifecycleState.resumed) _load(quiet: true).then((_) => _checkHealth());
+  }
+
+  Future<void> _checkHealth() async {
+    final c = await runHealthChecks(onDuty: _open != null, clockOffS: _svc['clock_off_s'] as int?);
+    if (mounted) setState(() => _health = c);
+  }
+
+  Future<void> _openHealth() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => HealthSheet(
+        onDuty: _open != null,
+        clockOffS: _svc['clock_off_s'] as int?,
+        restartTracking: () => _load(),
+      ),
+    );
+    await _load(quiet: true);
+    await _checkHealth();
   }
 
   void _onServiceData(Object data) {
@@ -247,6 +270,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             Text('Hi ${_profile?['full_name'] ?? ''} (${_profile?['role'] ?? '…'})',
                 style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 12),
+            _HealthBanner(checks: _health, onTap: _openHealth),
+            const SizedBox(height: 12),
             Card(
               color: onDuty ? const Color(0xFFE8F5E9) : null,
               child: Padding(
@@ -319,9 +344,20 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             ListTile(
               leading: const Icon(Icons.map_outlined),
-              title: const Text('My day on map'),
+              title: const Text("Today's route"),
+              subtitle: const Text('Map, stops and every saved location'),
               trailing: const Icon(Icons.chevron_right),
-              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyDayScreen())),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => RouteScreen(userId: _db.auth.currentUser!.id, date: DateTime.now())),
+              ),
+            ),
+            ListTile(
+              leading: const Icon(Icons.history),
+              title: const Text('Tracking history'),
+              subtitle: Text(_profile?['role'] == 'admin' ? 'Last 30 days · all staff' : 'Last 30 days'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryScreen())),
             ),
             ListTile(
               leading: const Icon(Icons.battery_alert_outlined),
@@ -336,6 +372,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               },
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Green "ready" / amber "n things to fix" strip; tap opens the checks with Fix buttons.
+class _HealthBanner extends StatelessWidget {
+  const _HealthBanner({required this.checks, required this.onTap});
+  final List<HealthCheck>? checks;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = checks;
+    final bad = c?.where((x) => !x.ok).toList() ?? const <HealthCheck>[];
+    final ok = c != null && bad.isEmpty;
+    final color = c == null ? Colors.grey : (ok ? const Color(0xFF2E7D32) : const Color(0xFFD84315));
+    final text = c == null
+        ? 'Checking tracking…'
+        : ok
+            ? 'Tracking ready'
+            : '${bad.length} thing${bad.length > 1 ? 's' : ''} to fix · ${bad.first.title}';
+    return Material(
+      color: color.withValues(alpha: .1),
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          child: Row(children: [
+            Icon(ok ? Icons.gps_fixed : Icons.gps_not_fixed, color: color),
+            const SizedBox(width: 12),
+            Expanded(child: Text(text, style: TextStyle(color: color, fontWeight: FontWeight.w600))),
+            Text(ok ? 'Details' : 'Fix', style: TextStyle(color: color, fontWeight: FontWeight.w700)),
+            Icon(Icons.chevron_right, color: color),
+          ]),
         ),
       ),
     );
