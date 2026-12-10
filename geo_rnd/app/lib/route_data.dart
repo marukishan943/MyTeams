@@ -131,7 +131,17 @@ class DayRoute {
   final List<(DateTime, DateTime)> gaps;
 
   bool get isEmpty => sessions.isEmpty;
-  Duration get duration => (start == null) ? Duration.zero : (end ?? DateTime.now()).difference(start!);
+  /// time actually on duty: each punch in → punch out added up (an open session counts until now).
+  /// Not first punch in → last punch out: a day with several sessions would count the breaks too.
+  Duration get duration {
+    var total = Duration.zero;
+    for (final a in sessions) {
+      final i = DateTime.parse(a['in_at'] as String).toLocal();
+      final o = a['out_at'] == null ? DateTime.now() : DateTime.parse(a['out_at'] as String).toLocal();
+      if (o.isAfter(i)) total += o.difference(i);
+    }
+    return total;
+  }
   int get usedCount => points.where((p) => p.used).length;
 
   /// Lines to draw, per duty session: only through counted points; split where a tracking gap

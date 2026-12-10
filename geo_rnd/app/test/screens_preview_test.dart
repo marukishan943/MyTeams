@@ -173,7 +173,7 @@ void main() {
     final s = Map<String, dynamic>.from(day.first as Map);
     final a = s['attendance'] as Map;
     AddressService.seed(a['in_lat'] as double, a['in_lng'] as double, addresses[0]);
-    AddressService.seed(a['out_lat'] as double, a['out_lng'] as double, addresses[4]);
+    if (a['out_lat'] != null) AddressService.seed(a['out_lat'] as double, a['out_lng'] as double, addresses[4]);
     for (final p in s['points'] as List) {
       AddressService.seed(p['lat'] as double, p['lng'] as double, addresses[(i++ ~/ 6) % addresses.length]);
     }
@@ -198,6 +198,21 @@ void main() {
     expect(r.timeline.first.kind, TimelineKind.punchIn);
     expect(r.timeline.last.kind, TimelineKind.punchOut);
     expect(r.lines().where((l) => l.gap).length, 1, reason: 'the GPS-off piece is drawn dashed');
+  });
+
+  test('on duty time adds up sessions, breaks are not counted', () {
+    String t(int h, int m) => DateTime(2026, 12, 10, h, m).toUtc().toIso8601String();
+    Map<String, dynamic> session(String inAt, String outAt) => {
+          'attendance': {'in_at': inAt, 'out_at': outAt, 'km_total': 1.0, 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
+          'points': const [],
+          'events': const [],
+        };
+    final r = DayRoute.parse([
+      session(t(8, 2), t(8, 35)), // 33 min
+      session(t(8, 36), t(8, 40)), // 4 min
+      session(t(22, 33), t(22, 34)), // 1 min
+    ]);
+    expect(r.duration.inMinutes, 38, reason: 'not 08:02 → 22:34 (14 h 32 min)');
   });
 
   testWidgets('route screen – timeline', (tester) async {
@@ -252,28 +267,58 @@ void main() {
     if (autoUpdateGoldenFiles) await expectLater(find.byType(RouteListScreen), matchesGoldenFile('preview/route_list.png'));
   });
 
-  testWidgets('live tracking screen (admin looking at staff)', (tester) async {
+  Widget liveScreen(List<dynamic> data) => app(LiveTrackingScreen(
+        demo: (
+          me: {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
+          staff: [
+            {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
+            {'id': 'u2', 'full_name': 'Ravi Patel', 'role': 'staff'},
+          ],
+          loader: (_, _) async => data,
+        ),
+      ));
+
+  testWidgets('live tracking – day finished', (tester) async {
     await phone(tester);
-    final day = DateTime.now();
-    final data = sampleDay(day);
+    final data = sampleDay(DateTime.now());
     seedAddresses(data);
-    await tester.pumpWidget(app(LiveTrackingScreen(
-      demo: (
-        me: {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
-        staff: [
-          {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
-          {'id': 'u2', 'full_name': 'Ravi Patel', 'role': 'staff'},
-        ],
-        loader: (_, _) async => data,
-      ),
-    )));
+    await tester.pumpWidget(liveScreen(data));
     await tester.pumpAndSettle();
     expect(find.text('Live Tracking'), findsOneWidget);
-    expect(find.text('Date'), findsOneWidget);
-    expect(find.text('Staff'), findsOneWidget);
+    expect(find.text('Kishan Maru (me)'), findsOneWidget);
+    expect(find.textContaining('Punched out', findRichText: true), findsOneWidget);
+    expect(find.text('Distance'), findsOneWidget);
     expect(find.text('Route list'), findsOneWidget);
-    expect(find.text('My location'), findsOneWidget);
+    expect(find.text('Check settings'), findsOneWidget);
     if (autoUpdateGoldenFiles) await expectLater(find.byType(LiveTrackingScreen), matchesGoldenFile('preview/live_tracking.png'));
+  });
+
+  testWidgets('live tracking – on duty, no recent update', (tester) async {
+    await phone(tester);
+    // points end long before "now" (the sample day starts 2 days ago), session still open
+    final data = sampleDay(DateTime.now().subtract(const Duration(days: 2)));
+    final s = Map<String, dynamic>.from(data.first as Map);
+    final a = Map<String, dynamic>.from(s['attendance'] as Map)
+      ..['out_at'] = null
+      ..['out_lat'] = null
+      ..['out_lng'] = null;
+    final pts = List<Map<String, dynamic>>.from(s['points'] as List)..removeLast();
+    final today = DateTime.now();
+    // move the whole day onto today, 6 h back, so the last point is hours old
+    final shift = DateTime(today.year, today.month, today.day).difference(DateTime(today.year, today.month, today.day - 2));
+    String move(String t) => DateTime.parse(t).add(shift).subtract(const Duration(hours: 6)).toUtc().toIso8601String();
+    a['in_at'] = move(a['in_at'] as String);
+    for (final p in pts) {
+      p['t'] = move(p['t'] as String);
+    }
+    final open = [
+      {...s, 'attendance': a, 'points': pts, 'events': const []},
+    ];
+    seedAddresses(open);
+    await tester.pumpWidget(liveScreen(open));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('No update for', findRichText: true), findsOneWidget);
+    if (autoUpdateGoldenFiles) await expectLater(find.byType(LiveTrackingScreen), matchesGoldenFile('preview/live_tracking_stale.png'));
   });
 
   testWidgets('history screen (admin)', (tester) async {
