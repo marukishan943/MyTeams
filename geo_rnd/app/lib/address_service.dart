@@ -31,7 +31,7 @@ class AddressService {
         String? text;
         try {
           final list = await _geo.placemarkFromCoordinates(lat, lng).timeout(const Duration(seconds: 8));
-          if (list.isNotEmpty) text = _format(list.first);
+          if (list.isNotEmpty) text = format(list.first);
         } catch (_) {
           // no internet / no geocoder on this phone: show coordinates only
         }
@@ -43,13 +43,23 @@ class AddressService {
     });
   }
 
-  static String? _format(Placemark p) {
+  @visibleForTesting
+  static String? format(Placemark p) {
     bool good(String? s) => s != null && s.trim().isNotEmpty && !s.contains('+'); // skip plus codes
     final parts = <String>[];
     void add(String? s) {
       if (!good(s)) return;
       final t = s!.trim();
-      if (parts.any((x) => x.toLowerCase() == t.toLowerCase() || x.toLowerCase().contains(t.toLowerCase()))) return;
+      final low = t.toLowerCase();
+      // already there, e.g. "Rajkot" after "Bhakti Nagar, Rajkot"
+      if (parts.any((x) => x.toLowerCase().contains(low))) return;
+      // the new part repeats an earlier one, e.g. name "2-4" then street "2-4, Subhash Nagar Rd": keep only the longer one
+      final i = parts.indexWhere((x) => low.contains(x.toLowerCase()));
+      if (i >= 0) {
+        parts[i] = t;
+        parts.removeWhere((x) => !identical(x, t) && low.contains(x.toLowerCase()));
+        return;
+      }
       parts.add(t);
     }
 

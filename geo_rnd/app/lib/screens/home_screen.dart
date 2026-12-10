@@ -12,7 +12,7 @@ import '../location_helper.dart';
 import '../tracking_service.dart';
 import 'health_sheet.dart';
 import 'history_screen.dart';
-import 'route_screen.dart';
+import 'live_tracking_screen.dart';
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -344,12 +344,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             ListTile(
               leading: const Icon(Icons.map_outlined),
-              title: const Text("Today's route"),
-              subtitle: const Text('Map, stops and every saved location'),
+              title: const Text('Live tracking'),
+              subtitle: Text(_profile?['role'] == 'admin'
+                  ? 'Map, tracking status, route list · any staff, any day'
+                  : 'Map, tracking status, my location, route list'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => RouteScreen(userId: _db.auth.currentUser!.id, date: DateTime.now())),
+                MaterialPageRoute(builder: (_) => LiveTrackingScreen(restartTracking: () => _load())),
               ),
             ),
             ListTile(
@@ -358,18 +360,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               subtitle: Text(_profile?['role'] == 'admin' ? 'Last 30 days · all staff' : 'Last 30 days'),
               trailing: const Icon(Icons.chevron_right),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const HistoryScreen())),
-            ),
-            ListTile(
-              leading: const Icon(Icons.battery_alert_outlined),
-              title: const Text('Keep tracking running'),
-              subtitle: const Text('Turn off battery saving for this app (needed on Xiaomi, Vivo, Oppo, Realme, Samsung)'),
-              onTap: () async {
-                if (!await FlutterForegroundTask.isIgnoringBatteryOptimizations) {
-                  await FlutterForegroundTask.requestIgnoreBatteryOptimization();
-                } else if (mounted) {
-                  setState(() => _message = 'Battery saving is already off for this app. On Xiaomi/Vivo/Oppo also enable "Autostart" in Settings.');
-                }
-              },
             ),
           ],
         ),

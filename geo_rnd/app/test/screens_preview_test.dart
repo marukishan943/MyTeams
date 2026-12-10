@@ -10,6 +10,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geo_rnd/address_service.dart';
 import 'package:geo_rnd/route_data.dart';
 import 'package:geo_rnd/screens/history_screen.dart';
+import 'package:geo_rnd/screens/live_tracking_screen.dart';
+import 'package:geo_rnd/screens/route_list_screen.dart';
 import 'package:geo_rnd/screens/route_screen.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -234,6 +236,44 @@ void main() {
     await tester.drag(find.text('Punch in'), const Offset(0, -300));
     await tester.pumpAndSettle();
     if (autoUpdateGoldenFiles) await expectLater(find.byType(RouteScreen), matchesGoldenFile('preview/route_timeline_open.png'));
+  });
+
+  testWidgets('route list screen – every location with address', (tester) async {
+    await phone(tester);
+    final day = DateTime.now().subtract(const Duration(days: 1));
+    final data = sampleDay(day);
+    seedAddresses(data);
+    await tester.pumpWidget(app(RouteListScreen(userId: 'u1', date: day, name: 'Kishan Maru', loader: (_) async => data)));
+    await tester.pumpAndSettle();
+    expect(find.text('Route List'), findsOneWidget);
+    expect(find.text('1)'), findsOneWidget);
+    expect(find.text('Punch in'), findsOneWidget);
+    expect(find.textContaining('Supad Complex'), findsWidgets);
+    if (autoUpdateGoldenFiles) await expectLater(find.byType(RouteListScreen), matchesGoldenFile('preview/route_list.png'));
+  });
+
+  testWidgets('live tracking screen (admin looking at staff)', (tester) async {
+    await phone(tester);
+    final day = DateTime.now();
+    final data = sampleDay(day);
+    seedAddresses(data);
+    await tester.pumpWidget(app(LiveTrackingScreen(
+      demo: (
+        me: {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
+        staff: [
+          {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
+          {'id': 'u2', 'full_name': 'Ravi Patel', 'role': 'staff'},
+        ],
+        loader: (_, _) async => data,
+      ),
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('Live Tracking'), findsOneWidget);
+    expect(find.text('Date'), findsOneWidget);
+    expect(find.text('Staff'), findsOneWidget);
+    expect(find.text('Route list'), findsOneWidget);
+    expect(find.text('My location'), findsOneWidget);
+    if (autoUpdateGoldenFiles) await expectLater(find.byType(LiveTrackingScreen), matchesGoldenFile('preview/live_tracking.png'));
   });
 
   testWidgets('history screen (admin)', (tester) async {

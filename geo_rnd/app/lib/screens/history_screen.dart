@@ -3,10 +3,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../route_data.dart';
-import 'route_screen.dart';
+import 'route_list_screen.dart';
 
 /// Last 30 days of duty for one person. Staff see their own; the admin can pick anyone.
-/// Tap a day to open its route (map, timeline, every coordinate).
+/// Tap a day to open its route list (every location with address and time; map button for the map).
 class HistoryScreen extends StatefulWidget {
   const HistoryScreen({super.key, this.demo});
 
@@ -89,7 +89,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => _StaffPicker(staff: _staff, selectedId: _userId),
+      builder: (_) => StaffPicker(staff: _staff, selectedId: _userId),
     );
     if (picked != null) {
       _userId = picked['id'] as String;
@@ -119,7 +119,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                 clipBehavior: Clip.antiAlias,
                 child: ListTile(
-                  leading: CircleAvatar(child: Text(_initials(_userName))),
+                  leading: CircleAvatar(child: Text(initials(_userName))),
                   title: Text(isMe ? '$_userName (me)' : _userName, style: const TextStyle(fontWeight: FontWeight.w600)),
                   subtitle: const Text('Tap to see another person'),
                   trailing: const Icon(Icons.unfold_more),
@@ -161,7 +161,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   onTap: () => Navigator.push(
                     context,
                     MaterialPageRoute(
-                      builder: (_) => RouteScreen(
+                      builder: (_) => RouteListScreen(
                         userId: _userId,
                         date: DateTime.parse(r['work_date'] as String),
                         name: isMe ? null : _userName,
@@ -176,7 +176,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 }
 
-String _initials(String name) {
+String initials(String name) {
   final parts = name.trim().split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
   if (parts.isEmpty) return '?';
   return (parts.first[0] + (parts.length > 1 ? parts.last[0] : '')).toUpperCase();
@@ -283,16 +283,16 @@ class _DayCard extends StatelessWidget {
   }
 }
 
-class _StaffPicker extends StatefulWidget {
-  const _StaffPicker({required this.staff, required this.selectedId});
+class StaffPicker extends StatefulWidget {
+  const StaffPicker({super.key, required this.staff, required this.selectedId});
   final List<Map<String, dynamic>> staff;
   final String selectedId;
 
   @override
-  State<_StaffPicker> createState() => _StaffPickerState();
+  State<StaffPicker> createState() => StaffPickerState();
 }
 
-class _StaffPickerState extends State<_StaffPicker> {
+class StaffPickerState extends State<StaffPicker> {
   String _q = '';
 
   @override
@@ -323,7 +323,7 @@ class _StaffPickerState extends State<_StaffPicker> {
               final s = list[i];
               final name = (s['full_name'] as String?) ?? '–';
               return ListTile(
-                leading: CircleAvatar(child: Text(_initials(name))),
+                leading: CircleAvatar(child: Text(initials(name))),
                 title: Text(name),
                 subtitle: Text(s['role'] == 'admin' ? 'Admin' : 'Staff'),
                 trailing: s['id'] == widget.selectedId ? const Icon(Icons.check_circle, color: Color(0xFF2E7D32)) : null,
