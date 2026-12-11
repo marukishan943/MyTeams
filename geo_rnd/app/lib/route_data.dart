@@ -14,6 +14,7 @@ class RoutePoint {
     this.bat,
     this.mock = false,
     this.why,
+    this.punch,
   });
 
   /// 1-based number in the day's list
@@ -33,8 +34,15 @@ class RoutePoint {
   /// why not counted: fake_gps | low_accuracy | not_moved | jump | spike
   final String? why;
 
+  /// for src 'punch': 'in' or 'out' – matched to its own session's punch-in / punch-out time,
+  /// so the 2nd session's punch in is not shown as a punch out
+  final String? punch;
+
+  bool get isPunchIn => src == 'punch' && punch != 'out';
+  bool get isPunchOut => src == 'punch' && punch == 'out';
+
   String get kindLabel => switch (src) {
-        'punch' => 'Punch',
+        'punch' => punch == 'out' ? 'Punch out' : 'Punch in',
         'turn' => 'Turn',
         'still' => 'Still here',
         _ => 'Moving',
@@ -178,22 +186,36 @@ class DayRoute {
     var no = 0;
     for (final s in raw) {
       final m = Map<String, dynamic>.from(s as Map);
-      sessions.add(Map<String, dynamic>.from(m['attendance'] as Map));
+      final att = Map<String, dynamic>.from(m['attendance'] as Map);
+      sessions.add(att);
+      final inAt = DateTime.parse(att['in_at'] as String).toLocal();
+      final outAt = att['out_at'] == null ? null : DateTime.parse(att['out_at'] as String).toLocal();
+      var hadIn = false;
       final pts = <RoutePoint>[];
       for (final r in (m['points'] as List)) {
         final p = Map<String, dynamic>.from(r as Map);
+        final t = DateTime.parse(p['t'] as String).toLocal();
+        final src = (p['src'] as String?) ?? 'track';
+        String? punch;
+        if (src == 'punch') {
+          // the server saves the punch points at exactly in_at / out_at; nearest one wins
+          final dIn = t.difference(inAt).abs(), dOut = outAt?.difference(t).abs();
+          punch = dOut != null && (dOut < dIn || (dOut == dIn && hadIn)) ? 'out' : 'in';
+          if (punch == 'in') hadIn = true;
+        }
         pts.add(RoutePoint(
           no: ++no,
-          t: DateTime.parse(p['t'] as String).toLocal(),
+          t: t,
           lat: (p['lat'] as num).toDouble(),
           lng: (p['lng'] as num).toDouble(),
           acc: (p['acc'] as num?)?.toDouble(),
           spd: (p['spd'] as num?)?.toDouble(),
           bat: (p['bat'] as num?)?.toInt(),
           mock: p['mock'] == true,
-          src: (p['src'] as String?) ?? 'track',
+          src: src,
           used: p['used'] == true,
           why: p['why'] as String?,
+          punch: punch,
         ));
       }
       sessionPts.add(pts);

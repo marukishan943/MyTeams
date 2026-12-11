@@ -107,7 +107,12 @@ The tracking service also records `battery_saver_on/off` events, so a gap on the
   - **Timeline**: punch in → travelled x km → stop (time, how long, address) → … → punch out, with GPS-off etc.
   - **Points**: every saved coordinate – time, type (moving / turn / still / punch), address, lat/lng, accuracy, speed,
     battery, and whether it counted in the km. Tap = show on map, long-press = copy coordinates.
-- Addresses come from the phone's own geocoder (free, no API key; needs internet).
+- **Live tracking**: a duty still open from an earlier day (forgot to punch out, auto punch-out did not run) is
+  shown as on duty – the screen opens on that day, and today says "On duty since …, not punched out".
+- **Route list**: every punch point is labelled from its own session, so a 2nd/3rd duty of the day shows
+  "Punch in" correctly.
+- Addresses come from the phone's own geocoder (free, no API key; needs internet). Only cards on screen are looked
+  up (scrolled-away ones leave the queue), and a point within 15 m of an address already found reuses it.
 - Preview images of the screens: `cd app && flutter test test/screens_preview_test.dart --update-goldens` → `app/test/preview/`.
 
 ### How the km is kept accurate

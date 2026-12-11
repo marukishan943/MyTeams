@@ -578,7 +578,7 @@ class _PointTile extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final p = point;
     final color = switch (p.src) {
-      'punch' => const Color(0xFF2E7D32),
+      'punch' => p.isPunchOut ? const Color(0xFFC62828) : const Color(0xFF2E7D32),
       'turn' => const Color(0xFF00838F),
       'still' => const Color(0xFF757575),
       _ => cs.primary,

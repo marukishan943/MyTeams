@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:geocoding/geocoding.dart';
 import 'package:material_ui/material_ui.dart';
@@ -15,19 +16,76 @@ import 'package:material_ui/material_ui.dart';
 ///
 /// Lookups run one at a time (the geocoder refuses floods), are cached per ~1 m, and a failed
 /// lookup (no internet, geocoder busy) is retried once and not remembered, so it is tried again later.
+///
+/// Fewer lookups on long days (hundreds of points):
+///  * a point within [reuseM] of a point already looked up gets that address (the "still here"
+///    points every 10 minutes while sitting at one place are all the same address – GPS wobble)
+///  * the list asks only for the cards on screen; a card scrolled away before its turn in the
+///    queue is dropped from the queue, so fast scrolling does not queue the whole day
 class AddressService {
   AddressService._();
 
+  /// closer than this to an address already found = same address (GPS is ±5–15 m anyway)
+  static const reuseM = 15.0;
+  static const _maxCache = 5000;
+
   static final _geo = Geocoding(locale: const Locale('en', 'IN'));
-  static final _cache = <String, String>{};
+  static final _cache = <String, ({double lat, double lng, String text})>{};
   static final _failedAt = <String, DateTime>{};
   static final _pending = <String, Future<String?>>{};
+  static final _wanted = <String, int>{};
   static Future<void> _chain = Future.value();
 
-  /// 5 decimals ≈ 1.1 m: two different points never share an address by rounding
+  /// how many geocoder calls were made (for tests)
+  @visibleForTesting
+  static int calls = 0;
+
+  /// for tests only: replaces the phone geocoder
+  @visibleForTesting
+  static Future<List<Placemark>> Function(double lat, double lng)? geocoder;
+
+  /// 5 decimals ≈ 1.1 m
   static String _key(double lat, double lng) => '${lat.toStringAsFixed(5)},${lng.toStringAsFixed(5)}';
 
-  static String? cached(double lat, double lng) => _cache[_key(lat, lng)];
+  static String? cached(double lat, double lng) {
+    final hit = _cache[_key(lat, lng)];
+    if (hit != null) return hit.text;
+    // nearest address already found within reuseM (quick box check before the exact distance)
+    const deg = reuseM / 111000;
+    String? best;
+    var bestM = reuseM;
+    for (final e in _cache.values) {
+      if ((e.lat - lat).abs() > deg || (e.lng - lng).abs() > deg * 2) continue;
+      final m = _meters(lat, lng, e.lat, e.lng);
+      if (m <= bestM) {
+        bestM = m;
+        best = e.text;
+      }
+    }
+    return best;
+  }
+
+  static double _meters(double lat1, double lng1, double lat2, double lng2) {
+    double r(double d) => d * math.pi / 180;
+    final h = math.pow(math.sin(r(lat2 - lat1) / 2), 2) +
+        math.cos(r(lat1)) * math.cos(r(lat2)) * math.pow(math.sin(r(lng2 - lng1) / 2), 2);
+    return 2 * 6371000 * math.asin(math.min(1.0, math.sqrt(h)));
+  }
+
+  static void _put(String k, double lat, double lng, String text) {
+    if (_cache.length >= _maxCache) _cache.remove(_cache.keys.first);
+    _cache[k] = (lat: lat, lng: lng, text: text);
+  }
+
+  /// for tests only
+  @visibleForTesting
+  static void reset() {
+    _cache.clear();
+    _failedAt.clear();
+    _pending.clear();
+    _wanted.clear();
+    calls = 0;
+  }
 
   /// for screenshots/tests only (there is no phone geocoder there)
   @visibleForTesting
@@ -36,31 +94,54 @@ class AddressService {
     if (address == null) {
       _cache.remove(k);
     } else {
-      _cache[k] = address;
+      _put(k, lat, lng, address);
     }
   }
 
-  static Future<String?> lookup(double lat, double lng) {
+  /// A card showing this point is on screen ([AddressText] calls these); only wanted points are
+  /// looked up when [lookup] is called with onlyIfWanted.
+  static void want(double lat, double lng) => _wanted.update(_key(lat, lng), (n) => n + 1, ifAbsent: () => 1);
+  static void unwant(double lat, double lng) {
     final k = _key(lat, lng);
-    final hit = _cache[k];
+    final n = (_wanted[k] ?? 1) - 1;
+    n <= 0 ? _wanted.remove(k) : _wanted[k] = n;
+  }
+
+  static Future<String?> lookup(double lat, double lng, {bool onlyIfWanted = false}) {
+    final k = _key(lat, lng);
+    final hit = cached(lat, lng);
     if (hit != null) return Future.value(hit);
     final failed = _failedAt[k];
     if (failed != null && DateTime.now().difference(failed) < const Duration(minutes: 1)) return Future.value(null);
     return _pending.putIfAbsent(k, () {
       final done = Completer<String?>();
       _chain = _chain.then((_) async {
+        // scrolled away while waiting in the queue: skip (asked again if it comes back on screen)
+        if (onlyIfWanted && !_wanted.containsKey(k)) {
+          _pending.remove(k);
+          done.complete(null);
+          return;
+        }
+        // a nearby point found while this one waited
+        final near = cached(lat, lng);
+        if (near != null) {
+          _pending.remove(k);
+          done.complete(near);
+          return;
+        }
         String? text;
         for (var attempt = 0; attempt < 2 && text == null; attempt++) {
           if (attempt > 0) await Future<void>.delayed(const Duration(milliseconds: 1500));
           try {
-            final list = await _geo.placemarkFromCoordinates(lat, lng).timeout(const Duration(seconds: 8));
+            calls++;
+            final list = await (geocoder?.call(lat, lng) ?? _geo.placemarkFromCoordinates(lat, lng)).timeout(const Duration(seconds: 8));
             text = best(list);
           } catch (_) {
             // no internet / geocoder busy: try once more, then show coordinates only
           }
         }
         if (text != null) {
-          _cache[k] = text;
+          _put(k, lat, lng, text);
           _failedAt.remove(k);
         } else {
           _failedAt[k] = DateTime.now();
@@ -175,8 +256,8 @@ class AddressService {
   }
 }
 
-/// Address of a coordinate, filled in when the lookup finishes.
-class AddressText extends StatelessWidget {
+/// Address of a coordinate, filled in when the lookup finishes. Looked up only while on screen.
+class AddressText extends StatefulWidget {
   const AddressText(this.lat, this.lng, {super.key, this.style, this.maxLines = 2});
 
   final double lat, lng;
@@ -184,12 +265,48 @@ class AddressText extends StatelessWidget {
   final int maxLines;
 
   @override
+  State<AddressText> createState() => _AddressTextState();
+}
+
+class _AddressTextState extends State<AddressText> {
+  late String? _cached;
+  late Future<String?> _future;
+
+  @override
+  void initState() {
+    super.initState();
+    _start();
+  }
+
+  void _start() {
+    AddressService.want(widget.lat, widget.lng);
+    _cached = AddressService.cached(widget.lat, widget.lng);
+    _future = _cached != null ? Future.value(_cached) : AddressService.lookup(widget.lat, widget.lng, onlyIfWanted: true);
+  }
+
+  @override
+  void didUpdateWidget(AddressText old) {
+    super.didUpdateWidget(old);
+    if (old.lat != widget.lat || old.lng != widget.lng) {
+      AddressService.unwant(old.lat, old.lng);
+      _start();
+    }
+  }
+
+  @override
+  void dispose() {
+    AddressService.unwant(widget.lat, widget.lng);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final muted = Theme.of(context).colorScheme.onSurfaceVariant;
-    final cached = AddressService.cached(lat, lng);
+    final style = widget.style;
+    final maxLines = widget.maxLines;
     return FutureBuilder<String?>(
-      future: cached != null ? Future.value(cached) : AddressService.lookup(lat, lng),
-      initialData: cached,
+      future: _future,
+      initialData: _cached,
       builder: (context, snap) {
         final waiting = snap.connectionState != ConnectionState.done && snap.data == null;
         return Text(

@@ -18,7 +18,7 @@ import 'route_list_screen.dart';
 /// The whole tracking picture on one screen: full-screen map of the day, and one card with the
 /// person, how fresh their location is, the day's numbers, what to fix, and the route list.
 class LiveTrackingScreen extends StatefulWidget {
-  const LiveTrackingScreen({super.key, this.restartTracking, this.demo});
+  const LiveTrackingScreen({super.key, this.restartTracking, this.demo, this.openLoader});
 
   /// restarts the tracking service when the checks find it stopped while on duty
   final Future<void> Function()? restartTracking;
@@ -31,12 +31,16 @@ class LiveTrackingScreen extends StatefulWidget {
     Future<List<dynamic>> Function(String userId, DateTime date) loader,
   })? demo;
 
+  /// for tests only: returns the person's open duty (work_date, in_at) instead of asking Supabase
+  @visibleForTesting
+  final Future<Map<String, dynamic>?> Function(String userId)? openLoader;
+
   @override
   State<LiveTrackingScreen> createState() => _LiveTrackingScreenState();
 }
 
 /// what the card says about the shown person and day
-enum _State { loading, live, stale, problem, notStarted, finished, none }
+enum _State { loading, live, stale, problem, notStarted, openEarlier, finished, none }
 
 const _green = Color(0xFF1B873F);
 const _amber = Color(0xFFE07A00);
@@ -67,6 +71,10 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
   String? _error;
   List<HealthCheck>? _health;
 
+  /// a duty that is still open (not punched out) but started on an earlier day than today –
+  /// e.g. forgot to punch out yesterday and auto punch-out did not run. Null when none.
+  ({DateTime date, DateTime inAt})? _openEarlier;
+
   Position? _myFix;
   String? _fixNote;
   bool _fixBusy = false;
@@ -82,7 +90,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
     _init();
     // keeps "updated 2 min ago" true and picks up new points
     _tick = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (_isToday) _load(quiet: true);
+      if (_isToday || _onDutyNow) _load(quiet: true);
     });
   }
 
@@ -123,8 +131,32 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
       }
     }
     await _load();
+    // still on duty from an earlier day: open that day, it is the live one
+    final open = _openEarlier;
+    if (open != null && mounted) {
+      setState(() => _date = open.date);
+      await _load();
+    }
     await _checkHealth();
     if ((_route?.points.isEmpty ?? true) && _isMe) _centreOnLastKnown();
+  }
+
+  /// The person's open duty, if it started before today. Only one duty can be open per person.
+  Future<({DateTime date, DateTime inAt})?> _findOpenEarlier() async {
+    try {
+      final row = widget.openLoader != null
+          ? await widget.openLoader!(_userId)
+          : widget.demo != null
+              ? null
+              : await _db.from('geo_attendance').select('work_date, in_at').eq('user_id', _userId).isFilter('out_at', null).maybeSingle();
+      if (row == null) return null;
+      final d = DateTime.parse(row['work_date'] as String);
+      final date = DateTime(d.year, d.month, d.day);
+      if (!date.isBefore(DateUtils.dateOnly(DateTime.now()))) return null;
+      return (date: date, inAt: DateTime.parse(row['in_at'] as String).toLocal());
+    } catch (_) {
+      return null; // not shown is better than a wrong warning
+    }
   }
 
   Future<void> _load({bool quiet = false}) async {
@@ -139,10 +171,14 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
           ? await widget.demo!.loader(_userId, _date)
           : await _db.rpc('geo_day_route', params: {'p_user': _userId, 'p_date': DateFormat('yyyy-MM-dd').format(_date)});
       final r = DayRoute.parse(res as List);
+      // today without an open duty: is one still open from an earlier day?
+      // (checked again on refresh only while one was found, so the minute timer stays light)
+      final open = _isToday && !r.onDuty && (!quiet || _openEarlier != null) ? await _findOpenEarlier() : (r.onDuty ? null : _openEarlier);
       if (!mounted) return;
       setState(() {
         _route = r;
         _error = null;
+        _openEarlier = open;
       });
       _syncPulse();
       if (!quiet) WidgetsBinding.instance.addPostFrameCallback((_) => _fit());
@@ -159,7 +195,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
       setState(() => _health = const []);
       return;
     }
-    final c = await runHealthChecks(onDuty: _onDutyNow);
+    final c = await runHealthChecks(onDuty: _dutyOpen);
     if (mounted) {
       setState(() => _health = c);
       _syncPulse();
@@ -179,7 +215,15 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
 
   // ---------------------------------------------------------------- derived state
 
-  bool get _onDutyNow => _route?.onDuty == true && _isToday;
+  /// An open duty is happening now whatever day it started on (only one can be open per person),
+  /// so yesterday's open duty is live, not "Day finished".
+  bool get _onDutyNow => _route?.onDuty == true;
+
+  /// on duty now, whichever day is shown (for the settings checks: tracking must be running)
+  bool get _dutyOpen => _onDutyNow || _openEarlier != null;
+
+  /// shown day is not today, but its duty is still open
+  bool get _openFromEarlierDay => _onDutyNow && !_isToday;
 
   /// newest reading of any kind: shows tracking is reaching the server
   RoutePoint? get _newest => (_route?.points.isEmpty ?? true) ? null : _route!.points.last;
@@ -208,7 +252,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
       if (age != null && age > _staleAfter) return _State.stale;
       return _State.live;
     }
-    if (r.isEmpty) return _isToday ? _State.notStarted : _State.none;
+    if (r.isEmpty) return _isToday ? (_openEarlier != null ? _State.openEarlier : _State.notStarted) : _State.none;
     return _State.finished;
   }
 
@@ -312,6 +356,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
       _myFix = null;
       _fixNote = null;
       _route = null;
+      _openEarlier = null;
     });
     await _load();
     await _checkHealth();
@@ -322,7 +367,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => HealthSheet(onDuty: _onDutyNow, restartTracking: widget.restartTracking),
+      builder: (_) => HealthSheet(onDuty: _dutyOpen, restartTracking: widget.restartTracking),
     );
     await _checkHealth();
     await _load(quiet: true);
@@ -514,10 +559,35 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
               onPick: _pickDate,
             ),
             const SizedBox(height: 14),
+            if (_error == null && _openEarlier != null && _isToday) ...[
+              _Notice(
+                icon: Icons.history_toggle_off,
+                color: _amber,
+                text: '${_isMe ? 'You are' : '$_userName is'} still on duty since '
+                    '${DateFormat('EEE d MMM, hh:mm a').format(_openEarlier!.inAt)} – not punched out.',
+                action: 'Show',
+                onTap: () {
+                  setState(() => _date = _openEarlier!.date);
+                  _load();
+                },
+              ),
+              const SizedBox(height: 10),
+            ],
+            if (_error == null && r != null && _openFromEarlierDay) ...[
+              _Notice(
+                icon: Icons.history_toggle_off,
+                color: _amber,
+                text: 'Punched in on ${DateFormat('EEE d MMM').format(_date)} and not punched out yet. '
+                    '${_isMe ? 'Punch out on the home screen when duty ends.' : 'Still counted as on duty.'}',
+              ),
+              const SizedBox(height: 10),
+            ],
             if (_error != null)
               _Notice(icon: Icons.cloud_off, color: _red, text: _error!, action: 'Retry', onTap: _load)
             else if (r == null)
               const SizedBox(height: 44)
+            else if (r.isEmpty && _openEarlier != null && _isToday)
+              const SizedBox.shrink()
             else if (r.isEmpty)
               _Notice(
                 icon: Icons.event_busy_outlined,
@@ -584,6 +654,8 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
         return (_red, 'Tracking needs attention', newest == null ? null : 'last ${t.format(newest.t)}');
       case _State.notStarted:
         return (Colors.grey, 'Not punched in', null);
+      case _State.openEarlier:
+        return (_amber, 'On duty since ${DateFormat('d MMM').format(_openEarlier!.date)}', 'not punched out');
       case _State.finished:
         final end = _route?.end;
         final auto = _route?.sessions.any((a) => a['out_auto'] == true) == true;

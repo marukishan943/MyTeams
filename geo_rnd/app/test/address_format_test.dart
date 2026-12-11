@@ -118,4 +118,37 @@ void main() {
     final a = AddressService.best([gp(name: '7RJ8+4Q', street: '7RJ8+4Q', pin: '360002')]);
     expect(a, 'Rajkot, Gujarat 360002, India');
   });
+
+  group('fewer lookups', () {
+    setUp(() {
+      AddressService.reset();
+      AddressService.geocoder = (lat, lng) async => [gp(street: 'Road at ${lat.toStringAsFixed(4)}', road: 'Kalavad Rd', pin: '360004')];
+    });
+    tearDown(() => AddressService.geocoder = null);
+
+    test('points within 15 m share one lookup (sitting at one place: GPS wobble)', () async {
+      const lat = 22.3008, lng = 70.7681;
+      final a = await AddressService.lookup(lat, lng);
+      // 8 m north and 6 m east: same place
+      final b = await AddressService.lookup(lat + 8 / 111195, lng + 6 / 102800);
+      expect(b, a);
+      expect(AddressService.calls, 1);
+      // 40 m away: its own lookup
+      await AddressService.lookup(lat + 40 / 111195, lng);
+      expect(AddressService.calls, 2);
+    });
+
+    test('a card scrolled away before its turn is not looked up', () async {
+      const lat = 22.31, lng = 70.77;
+      AddressService.want(lat, lng);
+      AddressService.unwant(lat, lng); // scrolled off screen
+      expect(await AddressService.lookup(lat, lng, onlyIfWanted: true), isNull);
+      expect(AddressService.calls, 0);
+      // back on screen: looked up
+      AddressService.want(lat, lng);
+      expect(await AddressService.lookup(lat, lng, onlyIfWanted: true), isNotNull);
+      expect(AddressService.calls, 1);
+      AddressService.unwant(lat, lng);
+    });
+  });
 }

@@ -107,12 +107,7 @@ class _RouteListScreenState extends State<RouteListScreen> {
             itemBuilder: (context, i) {
               if (i == 0) return _Summary(route: r);
               final p = pts[i - 1];
-              return _PointCard(
-                point: p,
-                index: i,
-                isFirst: i == 1,
-                isLast: i == pts.length && !r.onDuty,
-              );
+              return _PointCard(point: p, index: i);
             },
           );
         }),
@@ -148,21 +143,18 @@ class _Summary extends StatelessWidget {
 }
 
 class _PointCard extends StatelessWidget {
-  const _PointCard({required this.point, required this.index, required this.isFirst, required this.isLast});
+  const _PointCard({required this.point, required this.index});
   final RoutePoint point;
   final int index;
-  final bool isFirst, isLast;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final p = point;
     final muted = cs.onSurfaceVariant;
-    final punchIn = p.src == 'punch' && isFirst;
-    final punchOut = p.src == 'punch' && !isFirst;
     final (IconData icon, Color color, String? label) = switch (p.src) {
-      _ when punchIn => (Icons.flag_outlined, const Color(0xFF2E7D32), 'Punch in'),
-      _ when punchOut => (Icons.sports_score, const Color(0xFFC62828), 'Punch out'),
+      _ when p.isPunchIn => (Icons.flag_outlined, const Color(0xFF2E7D32), 'Punch in'),
+      _ when p.isPunchOut => (Icons.sports_score, const Color(0xFFC62828), 'Punch out'),
       'turn' => (Icons.turn_right, const Color(0xFF00838F), null),
       'still' => (Icons.pause_circle_outline, muted, 'Still here'),
       _ => (Icons.navigation_outlined, cs.primary, null),

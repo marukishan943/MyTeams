@@ -215,6 +215,20 @@ void main() {
     expect(r.duration.inMinutes, 38, reason: 'not 08:02 → 22:34 (14 h 32 min)');
   });
 
+  test('2nd session of the day: its punch in is a punch in, not a punch out', () {
+    String t(int h, int m) => DateTime(2026, 12, 10, h, m).toUtc().toIso8601String();
+    Map<String, dynamic> pt(String at, String src) => {'t': at, 'lat': lat0, 'lng': lng0, 'src': src, 'used': true};
+    Map<String, dynamic> session(String inAt, String? outAt) => {
+          'attendance': {'in_at': inAt, 'out_at': outAt, 'km_total': 1.0, 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
+          'points': [pt(inAt, 'punch'), pt(t(10, 30), 'track'), if (outAt != null) pt(outAt, 'punch')],
+          'events': const [],
+        };
+    final r = DayRoute.parse([session(t(9, 0), t(11, 0)), session(t(14, 0), t(14, 0)), session(t(16, 0), null)]);
+    final punches = r.points.where((p) => p.src == 'punch').map((p) => p.kindLabel).toList();
+    // 3rd session still open: only its punch in
+    expect(punches, ['Punch in', 'Punch out', 'Punch in', 'Punch out', 'Punch in']);
+  });
+
   testWidgets('route screen – timeline', (tester) async {
     await phone(tester);
     final day = DateTime.now().subtract(const Duration(days: 1));
@@ -267,16 +281,52 @@ void main() {
     if (autoUpdateGoldenFiles) await expectLater(find.byType(RouteListScreen), matchesGoldenFile('preview/route_list.png'));
   });
 
-  Widget liveScreen(List<dynamic> data) => app(LiveTrackingScreen(
+  Widget liveScreen(List<dynamic> data,
+          {Future<List<dynamic>> Function(DateTime date)? byDate, Future<Map<String, dynamic>?> Function(String userId)? open}) =>
+      app(LiveTrackingScreen(
         demo: (
           me: {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
           staff: [
             {'id': 'u1', 'full_name': 'Kishan Maru', 'role': 'admin'},
             {'id': 'u2', 'full_name': 'Ravi Patel', 'role': 'staff'},
           ],
-          loader: (_, _) async => data,
+          loader: (_, d) async => byDate != null ? await byDate(d) : data,
         ),
+        openLoader: open,
       ));
+
+  testWidgets('live tracking – still on duty from yesterday (not punched out)', (tester) async {
+    await phone(tester);
+    final now = DateTime.now();
+    final yesterday = DateTime(now.year, now.month, now.day - 1);
+    final data = sampleDay(yesterday);
+    final s = Map<String, dynamic>.from(data.first as Map);
+    final a = Map<String, dynamic>.from(s['attendance'] as Map)
+      ..['out_at'] = null
+      ..['out_lat'] = null
+      ..['out_lng'] = null;
+    final pts = List<Map<String, dynamic>>.from(s['points'] as List)..removeLast();
+    final openDay = [
+      {...s, 'attendance': a, 'points': pts, 'events': const []},
+    ];
+    seedAddresses(openDay);
+    await tester.pumpWidget(liveScreen(
+      const [],
+      byDate: (d) async => DateUtils.isSameDay(d, yesterday) ? openDay : const [],
+      open: (_) async => {'work_date': yesterday.toIso8601String().substring(0, 10), 'in_at': a['in_at']},
+    ));
+    await tester.pumpAndSettle();
+    // opens on yesterday, the live duty – not "Not punched in" / "Day finished"
+    expect(find.textContaining('not punched out yet'), findsOneWidget);
+    expect(find.textContaining('Day finished', findRichText: true), findsNothing);
+    expect(find.textContaining('No update for', findRichText: true), findsOneWidget, reason: 'on duty, last point hours old');
+    // today: says where the open duty is
+    await tester.tap(find.byTooltip('Next day'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('On duty since', findRichText: true), findsOneWidget);
+    expect(find.textContaining('still on duty since'), findsOneWidget);
+    expect(find.textContaining('Not punched in', findRichText: true), findsNothing);
+  });
 
   testWidgets('live tracking – day finished', (tester) async {
     await phone(tester);
