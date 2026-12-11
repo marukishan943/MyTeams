@@ -141,7 +141,7 @@ CREATE TABLE IF NOT EXISTS public.geo_events (
     attendance_id uuid NOT NULL REFERENCES public.geo_attendance(id) ON DELETE CASCADE,
     user_id       uuid NOT NULL,
     happened_at   timestamptz NOT NULL,
-    kind          text NOT NULL,   -- gps_off | gps_on | mock | permission_lost | reboot | service_start | service_stop | fix_failed | auto_punch_out
+    kind          text NOT NULL,   -- gps_off | gps_on | mock | permission_lost | reboot | service_start | service_stop | fix_failed | auto_punch_out | clock_wrong | battery_saver_on/off
     detail        jsonb NOT NULL DEFAULT '{}',
     UNIQUE (attendance_id, happened_at, kind)
 );
@@ -392,7 +392,7 @@ RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
                a.vehicle, a.km_total,
                lp.recorded_at AS last_at, lp.lat, lp.lng, lp.accuracy_m, lp.speed_mps, lp.battery_pct, lp.is_mocked,
                (SELECT count(*) FROM geo_events e WHERE e.attendance_id = a.id
-                   AND e.kind IN ('gps_off', 'mock', 'permission_lost', 'fix_failed')) AS alert_count
+                   AND e.kind IN ('gps_off', 'mock', 'permission_lost', 'fix_failed', 'battery_saver_on')) AS alert_count
           FROM geo_attendance a
           JOIN profiles pr ON pr.id = a.user_id
           LEFT JOIN LATERAL (SELECT * FROM geo_points p WHERE p.attendance_id = a.id

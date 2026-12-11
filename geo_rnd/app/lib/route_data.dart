@@ -71,11 +71,13 @@ class DayEvent {
         'fix_failed' => 'No GPS signal',
         'auto_punch_out' => 'Auto punch-out',
         'clock_wrong' => 'Phone clock was wrong (corrected)',
+        'battery_saver_on' => 'Battery saver turned on',
+        'battery_saver_off' => 'Battery saver turned off',
         _ => kind,
       };
 
   /// shown in amber: something that can make the route incomplete
-  bool get isProblem => const {'gps_off', 'mock', 'permission_lost', 'reboot', 'service_stop', 'fix_failed', 'clock_wrong'}.contains(kind);
+  bool get isProblem => const {'gps_off', 'mock', 'permission_lost', 'reboot', 'service_stop', 'fix_failed', 'clock_wrong', 'battery_saver_on'}.contains(kind);
 }
 
 /// Stayed within [stopRadiusM] for at least [stopMinutes].

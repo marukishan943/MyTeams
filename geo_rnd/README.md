@@ -90,6 +90,14 @@ Enter the TEST project URL + anon key once, sign in with the admin account.
   location; the server calculates km. Points that could not be sent (no internet) are sent later and the km is updated.
 - **Only "While using the app" location permission** is needed – no "Allow all the time".
 
+### Phone settings checked (Check settings)
+Like field-tracking apps such as UpTeams, the app checks the phone settings that quietly break tracking, each with a
+**Fix** button that opens the right settings page: GPS on · location permission · precise location · notifications ·
+battery optimisation off for the app · **battery saver off** · **"Pause app activity if unused" off** ·
+**automatic date & time** · **developer options off** (needed by fake-GPS apps) · internet · tracking running.
+The tracking service also records `battery_saver_on/off` events, so a gap on the map has a reason.
+(Phone-state permission is not used: not needed for tracking, and Google Play treats it as sensitive.)
+
 ### Screens in the app
 - **Home**: Punch In/Out, a **tracking health** strip (green = ready; amber = something to fix → tap for the
   list: GPS on, location permission, precise location, notifications, battery saving off, internet, phone time,

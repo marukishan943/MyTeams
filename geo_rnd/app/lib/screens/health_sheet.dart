@@ -6,6 +6,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../config.dart';
+import '../device_settings.dart';
 
 /// One thing tracking depends on.
 class HealthCheck {
@@ -92,7 +93,41 @@ Future<List<HealthCheck>> runHealthChecks({
       problem: 'No internet',
       hint: 'No internet right now. Points are kept on the phone and sent automatically later – nothing is lost.'));
 
-  if (clockOffS != null) {
+  // phone settings that quietly break tracking (the same things field-tracking apps like UpTeams check)
+  final dev = await DeviceSettings.status();
+  if (dev.batterySaver != null) {
+    out.add(HealthCheck('Battery saver is off', !dev.batterySaver!,
+        problem: 'Battery saver is on',
+        hint: 'Battery saver can switch GPS off while the screen is off – the route gets gaps and too few km. '
+            'Keep it off while on duty.',
+        fixLabel: 'Turn off',
+        fix: () => DeviceSettings.open('batterySaver')));
+  }
+  if (dev.unusedExempt != null) {
+    out.add(HealthCheck('App is never paused when unused', dev.unusedExempt!,
+        problem: 'App can be paused if unused',
+        hint: 'Android pauses apps that are not opened for a while and removes their permissions. '
+            'Turn off "Pause app activity if unused".',
+        fixLabel: 'Open',
+        fix: () => DeviceSettings.open('unused')));
+  }
+  if (dev.autoTime != null) {
+    out.add(HealthCheck('Automatic date & time is on', dev.autoTime!,
+        problem: 'Automatic date & time is off',
+        hint: 'A hand-set clock makes punch times and the route times wrong. Turn on "Set time automatically".',
+        fixLabel: 'Turn on',
+        fix: () => DeviceSettings.open('date')));
+  }
+  if (dev.devOptions != null) {
+    out.add(HealthCheck('Developer options are off', !dev.devOptions!,
+        problem: 'Developer options are on',
+        hint: 'Fake-GPS apps only work with developer options on. Turn them off at the top of Developer options. '
+            '(Fake locations are flagged for the admin either way.)',
+        fixLabel: 'Open',
+        fix: () => DeviceSettings.open('developer')));
+  }
+
+  if (clockOffS != null && dev.autoTime != false) {
     out.add(HealthCheck('Phone time is correct', clockOffS.abs() <= 120,
         problem: 'Phone time is wrong',
         hint: 'Phone clock is off by ${(clockOffS.abs() / 60).round()} min. Settings → Date & time → "Automatic". '

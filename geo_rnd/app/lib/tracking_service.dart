@@ -170,6 +170,7 @@ class TrackingHandler extends TaskHandler {
   bool _uploading = false;
   bool _gpsOff = false;
   bool _permLost = false;
+  bool? _saver; // battery saver on? (null = not checked yet)
   DateTime? _lastMockEvent;
   DateTime? _lastFailEvent;
 
@@ -355,6 +356,16 @@ class TrackingHandler extends TaskHandler {
         return;
       }
       _permLost = false;
+
+      // battery saver can switch GPS off while the screen is off: note it, so a gap has a reason
+      try {
+        final saver = await _battery.isInBatterySaveMode;
+        if (saver != _saver) {
+          if (saver) await _event('battery_saver_on');
+          if (!saver && _saver == true) await _event('battery_saver_off');
+          _saver = saver;
+        }
+      } catch (_) {}
 
       // 3. make sure the 100 m stream is running
       _startStream();
