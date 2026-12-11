@@ -232,7 +232,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
       if (_myFix != null && _isMe) LatLng(_myFix!.latitude, _myFix!.longitude),
     ];
     if (pts.isEmpty) return;
-    final top = MediaQuery.paddingOf(context).top + 72;
+    final top = MediaQuery.paddingOf(context).top + 100;
     final bottom = _panelHeight + 40;
     final b = LatLngBounds.fromPoints(pts);
     if (pts.length == 1 || ((b.north - b.south).abs() < 1e-5 && (b.east - b.west).abs() < 1e-5)) {
@@ -531,7 +531,7 @@ class _LiveTrackingScreenState extends State<LiveTrackingScreen> with WidgetsBin
               _Notice(
                 icon: Icons.error_outline,
                 color: _red,
-                text: '${bad.length} setting${bad.length > 1 ? 's' : ''} to fix · ${bad.first.title}',
+                text: bad.length == 1 ? bad.first.problem : '${bad.length} settings to fix · ${bad.first.problem}',
                 action: 'Fix',
                 onTap: _openChecks,
               ),

@@ -384,7 +384,9 @@ class _HealthBanner extends StatelessWidget {
         ? 'Checking tracking…'
         : ok
             ? 'Tracking ready'
-            : '${bad.length} thing${bad.length > 1 ? 's' : ''} to fix · ${bad.first.title}';
+            : bad.length == 1
+                ? bad.first.problem
+                : '${bad.length} things to fix · ${bad.first.problem}';
     return Material(
       color: color.withValues(alpha: .1),
       borderRadius: BorderRadius.circular(14),

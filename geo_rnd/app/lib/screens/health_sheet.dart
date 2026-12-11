@@ -9,9 +9,17 @@ import '../config.dart';
 
 /// One thing tracking depends on.
 class HealthCheck {
-  HealthCheck(this.title, this.ok, {required this.hint, this.fixLabel = 'Fix', this.fix});
+  HealthCheck(this.title, this.ok, {required this.problem, required this.hint, this.fixLabel = 'Fix', this.fix});
+
+  /// how it should be ("Location (GPS) is on") – shown when OK
   final String title;
   final bool ok;
+
+  /// what is wrong ("Location (GPS) is off") – shown when not OK
+  final String problem;
+
+  /// the line to show for this check right now
+  String get label => ok ? title : problem;
 
   /// what it means / what to do (shown when not OK)
   final String hint;
@@ -30,11 +38,13 @@ Future<List<HealthCheck>> runHealthChecks({
 
   final gpsOn = await Geolocator.isLocationServiceEnabled();
   out.add(HealthCheck('Location (GPS) is on', gpsOn,
+      problem: 'Location (GPS) is off',
       hint: 'Turn on Location in the quick settings.', fixLabel: 'Turn on', fix: () async => Geolocator.openLocationSettings()));
 
   final perm = await Geolocator.checkPermission();
   final permOk = perm == LocationPermission.whileInUse || perm == LocationPermission.always;
   out.add(HealthCheck('Location permission allowed', permOk,
+      problem: 'Location permission not allowed',
       hint: 'Allow location "While using the app".',
       fixLabel: 'Allow',
       fix: () async {
@@ -50,7 +60,8 @@ Future<List<HealthCheck>> runHealthChecks({
     try {
       acc = await Geolocator.getLocationAccuracy();
     } catch (_) {}
-    out.add(HealthCheck('Precise location', acc == LocationAccuracyStatus.precise,
+    out.add(HealthCheck('Precise location is on', acc == LocationAccuracyStatus.precise,
+        problem: 'Precise location is off',
         hint: 'App settings → Permissions → Location → turn on "Use precise location". Without it the route is off by ~1 km.',
         fixLabel: 'Open',
         fix: () async => Geolocator.openAppSettings()));
@@ -58,12 +69,14 @@ Future<List<HealthCheck>> runHealthChecks({
 
   final notif = await FlutterForegroundTask.checkNotificationPermission();
   out.add(HealthCheck('Notifications allowed', notif == NotificationPermission.granted,
+      problem: 'Notifications are blocked',
       hint: 'The "on duty" notification keeps tracking alive. Android stops it without notifications.',
       fixLabel: 'Allow',
       fix: () async => FlutterForegroundTask.requestNotificationPermission()));
 
   final battery = await FlutterForegroundTask.isIgnoringBatteryOptimizations;
   out.add(HealthCheck('Battery saving off for this app', battery,
+      problem: 'Battery saving can stop tracking',
       hint: 'Otherwise the phone may stop tracking when the screen is off. '
           'On Xiaomi / Vivo / Oppo / Realme also turn on "Autostart", and turn off "Pause app activity if unused".',
       fixLabel: 'Turn off',
@@ -75,11 +88,13 @@ Future<List<HealthCheck>> runHealthChecks({
     final r = await InternetAddress.lookup(host).timeout(const Duration(seconds: 5));
     internet = r.isNotEmpty;
   } catch (_) {}
-  out.add(HealthCheck('Internet', internet,
+  out.add(HealthCheck('Internet is working', internet,
+      problem: 'No internet',
       hint: 'No internet right now. Points are kept on the phone and sent automatically later – nothing is lost.'));
 
   if (clockOffS != null) {
     out.add(HealthCheck('Phone time is correct', clockOffS.abs() <= 120,
+        problem: 'Phone time is wrong',
         hint: 'Phone clock is off by ${(clockOffS.abs() / 60).round()} min. Settings → Date & time → "Automatic". '
             '(The server corrects the times, but please fix it.)'));
   }
@@ -87,6 +102,7 @@ Future<List<HealthCheck>> runHealthChecks({
   if (onDuty) {
     final running = await FlutterForegroundTask.isRunningService;
     out.add(HealthCheck('Tracking is running', running,
+        problem: 'Tracking has stopped',
         hint: 'You are on duty but tracking stopped (phone restart or app closed by the phone).',
         fixLabel: 'Restart',
         fix: restartTracking));
@@ -161,7 +177,7 @@ class _HealthSheetState extends State<HealthSheet> with WidgetsBindingObserver {
                       const SizedBox(width: 12),
                       Expanded(
                         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(h.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+                          Text(h.label, style: const TextStyle(fontWeight: FontWeight.w600)),
                           if (!h.ok) Text(h.hint, style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant)),
                         ]),
                       ),
