@@ -1,0 +1,388 @@
+<!doctype html>
+<!-- Design only: the "Field Tracking" module of the MyTeams admin portal (web).
+     Same look as the portal (dark sidebar #1e2837, indigo #3949ab, white cards on #f4f6f9).
+     The map is a drawn stand-in for the OpenStreetMap tiles. Render: node geo_rnd/design/render.js -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Field Tracking design</title>
+<style>
+@font-face { font-family: R; src: url('file:///opt/flutter-sdk/flutter/bin/cache/artifacts/material_fonts/Roboto-Regular.ttf'); font-weight: 400; }
+@font-face { font-family: R; src: url('file:///opt/flutter-sdk/flutter/bin/cache/artifacts/material_fonts/Roboto-Medium.ttf'); font-weight: 500 600; }
+@font-face { font-family: R; src: url('file:///opt/flutter-sdk/flutter/bin/cache/artifacts/material_fonts/Roboto-Bold.ttf'); font-weight: 700 900; }
+:root {
+  --brand: #3949ab; --brand-soft: #e8eaf6; --ink: #111827; --text: #374151; --muted: #6b7280; --line: #e5e7eb;
+  --bg: #f4f6f9; --green: #059669; --green-soft: #d1fae5; --blue: #2563eb; --blue-soft: #dbeafe; --grey: #9ca3af;
+  --amber: #d97706; --amber-soft: #fef3c7; --red: #e11d48; --red-soft: #ffe4e6;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font-family: R, Roboto, Arial, sans-serif; background: #d9dce3; color: var(--text); -webkit-font-smoothing: antialiased; }
+.screen { width: 1440px; height: 900px; display: flex; background: var(--bg); overflow: hidden; margin-bottom: 40px; position: relative; }
+svg.i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+/* sidebar: same as the portal */
+.side { width: 168px; background: #1e2837; color: #d1d5db; display: flex; flex-direction: column; flex: none; }
+.brand { height: 64px; display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #18202c; border-bottom: 1px solid rgba(31,41,55,.8); }
+.logo { width: 32px; height: 32px; border-radius: 8px; background: var(--brand); color: #fff; font-weight: 700; display: grid; place-items: center; font-size: 17px; }
+.brand b { color: #fff; font-size: 15px; letter-spacing: .5px; display: block; }
+.brand small { font-size: 10px; color: #9ca3af; letter-spacing: 1.6px; font-weight: 600; }
+.me { margin: 8px; padding: 8px; border-radius: 8px; background: rgba(38,51,70,.6); border: 1px solid rgba(55,65,81,.4); display: flex; gap: 8px; align-items: center; }
+.me .av { width: 32px; height: 32px; border-radius: 50%; background: var(--brand); color: #fff; font-weight: 700; font-size: 13px; display: grid; place-items: center; }
+.me p { margin: 0; font-size: 12px; color: #fff; font-weight: 600; } .me span { font-size: 10px; color: #9ca3af; }
+.nav { padding: 6px 8px; flex: 1; }
+.nav .h { font-size: 10px; color: #9ca3af; letter-spacing: 1px; font-weight: 600; padding: 6px 10px; }
+.nav a { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; font-size: 12px; font-weight: 500; color: #d1d5db; margin-bottom: 2px; }
+.nav a svg { color: #9ca3af; }
+.nav a.on { background: var(--brand); color: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.2); } .nav a.on svg { color: #fff; }
+.nav a .new { margin-left: auto; font-size: 9px; font-weight: 700; background: #10b981; color: #fff; padding: 1px 5px; border-radius: 6px; }
+.out { padding: 8px; border-top: 1px solid rgba(31,41,55,.8); background: #18202c; font-size: 12px; display: flex; gap: 12px; align-items: center; padding-left: 18px; height: 48px; }
+
+/* page */
+.main { flex: 1; display: flex; flex-direction: column; min-width: 0; padding: 22px 28px 24px; gap: 16px; }
+.top { display: flex; align-items: center; gap: 14px; }
+.top h1 { margin: 0; font-size: 20px; color: var(--ink); font-weight: 700; }
+.top p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+.top .sp { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; font-size: 12px; font-weight: 600; border: 1px solid var(--line); background: #fff; color: var(--text); white-space: nowrap; }
+.btn.pri { background: var(--brand); border-color: var(--brand); color: #fff; }
+.btn.out2 { border-color: var(--brand); color: var(--brand); }
+.btn.sm { padding: 5px 10px; font-size: 11px; }
+.live { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); background: #fff; border: 1px solid var(--line); padding: 6px 10px; border-radius: 8px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex: none; }
+.pulse { background: var(--green); box-shadow: 0 0 0 3px rgba(5,150,105,.2); }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); }
+.tabs a { padding: 9px 14px; font-size: 13px; font-weight: 600; color: var(--muted); display: flex; gap: 7px; align-items: center; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.tabs a.on { color: var(--brand); border-color: var(--brand); }
+.tabs .b { background: var(--red); color: #fff; font-size: 10px; padding: 1px 6px; border-radius: 9px; font-weight: 700; }
+
+.kpis { display: grid; grid-template-columns: repeat(6, 1fr); gap: 12px; }
+.kpi { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; display: flex; align-items: center; gap: 12px; }
+.kpi .ic { width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; }
+.kpi b { display: block; font-size: 20px; color: var(--ink); font-weight: 700; line-height: 1.1; }
+.kpi span { font-size: 11px; color: var(--muted); }
+.kpi small { font-size: 12px; color: var(--muted); font-weight: 500; }
+
+.card { background: #fff; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.row { display: flex; gap: 16px; min-height: 0; flex: 1; }
+
+/* staff list */
+.list { width: 340px; flex: none; display: flex; flex-direction: column; }
+.list .hd { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.search { display: flex; align-items: center; gap: 8px; border: 1px solid #d1d5db; border-radius: 8px; padding: 8px 10px; font-size: 12px; color: #9ca3af; }
+.chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { font-size: 11px; font-weight: 600; padding: 4px 9px; border-radius: 14px; background: #f3f4f6; color: var(--text); display: inline-flex; gap: 5px; align-items: center; }
+.chip.on { background: var(--brand); color: #fff; }
+.st { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid #f3f4f6; }
+.st.sel { background: #eef0fb; box-shadow: inset 3px 0 0 var(--brand); }
+.av2 { width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; flex: none; position: relative; }
+.av2 i { position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #fff; }
+.st .nm { font-size: 13px; font-weight: 600; color: var(--ink); }
+.st .sub { font-size: 11px; color: var(--muted); margin-top: 2px; display: flex; gap: 5px; align-items: center; }
+.st .r { margin-left: auto; text-align: right; font-size: 11px; color: var(--muted); }
+.st .r b { display: block; font-size: 13px; color: var(--ink); }
+.warn { color: var(--amber); } .bad { color: var(--red); } .ok { color: var(--green); }
+
+/* map */
+.map { flex: 1; position: relative; min-width: 0; }
+.map svg.bgmap { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pin { position: absolute; transform: translate(-50%, -50%); width: 34px; height: 34px; border-radius: 50%; border: 3px solid #fff; color: #fff; font-size: 11px; font-weight: 700; display: grid; place-items: center; box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+.pin.big { width: 42px; height: 42px; font-size: 13px; box-shadow: 0 0 0 6px rgba(5,150,105,.25), 0 2px 8px rgba(0,0,0,.3); }
+.legend { position: absolute; left: 12px; bottom: 12px; background: #fff; border-radius: 10px; padding: 8px 12px; display: flex; gap: 14px; font-size: 11px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.legend span { display: flex; gap: 6px; align-items: center; }
+.mapbtns { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; }
+.mapbtns div { width: 34px; height: 34px; background: #fff; border-radius: 8px; display: grid; place-items: center; box-shadow: 0 1px 4px rgba(0,0,0,.15); color: var(--text); font-weight: 700; }
+.osm { position: absolute; right: 8px; bottom: 6px; font-size: 10px; color: #555; background: rgba(255,255,255,.8); padding: 1px 5px; border-radius: 4px; }
+.pop { position: absolute; width: 270px; background: #fff; border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.18); padding: 14px; font-size: 12px; }
+.pop:after { content: ''; position: absolute; left: 50%; bottom: -8px; margin-left: -8px; border: 8px solid transparent; border-bottom: 0; border-top-color: #fff; }
+.pop h4 { margin: 0; font-size: 14px; color: var(--ink); display: flex; align-items: center; gap: 8px; }
+.tag { font-size: 10px; font-weight: 700; padding: 2px 7px; border-radius: 10px; }
+.kv { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; margin: 12px 0; }
+.kv span { display: block; font-size: 10px; color: var(--muted); } .kv b { font-size: 13px; color: var(--ink); }
+.addr { display: flex; gap: 6px; color: var(--text); font-size: 12px; line-height: 1.4; padding: 8px; background: #f9fafb; border-radius: 8px; margin-bottom: 10px; }
+
+/* day route */
+.filters { display: flex; gap: 10px; align-items: center; }
+.sel { display: inline-flex; align-items: center; gap: 8px; border: 1px solid #d1d5db; background: #fff; border-radius: 8px; padding: 7px 10px; font-size: 12px; color: var(--ink); font-weight: 500; }
+.sum { display: flex; gap: 0; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 4px; }
+.sum div { padding: 0 18px; border-right: 1px solid #f0f1f4; } .sum div:last-child { border: 0; }
+.sum b { display: block; font-size: 17px; color: var(--ink); } .sum span { font-size: 11px; color: var(--muted); }
+.tl { width: 400px; flex: none; display: flex; flex-direction: column; }
+.tl .hd { padding: 12px 14px; border-bottom: 1px solid var(--line); font-size: 13px; font-weight: 700; color: var(--ink); display: flex; align-items: center; }
+.tl .body { padding: 6px 14px; overflow: hidden; }
+.ev { display: flex; gap: 12px; position: relative; padding: 8px 0; }
+.ev .mk { width: 28px; flex: none; display: flex; flex-direction: column; align-items: center; }
+.ev .mk .c { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 11px; font-weight: 700; }
+.ev .mk .ln { flex: 1; width: 2px; background: #e5e7eb; margin-top: 4px; }
+.ev .tx { flex: 1; font-size: 12px; } .ev .tx b { color: var(--ink); font-size: 13px; }
+.ev .tm { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.ev .ad { color: var(--muted); margin-top: 2px; line-height: 1.35; }
+.travel .c { background: #fff !important; border: 2px dashed #c7cbe6; color: var(--brand) !important; }
+.badge { display: inline-flex; gap: 4px; align-items: center; font-size: 10.5px; font-weight: 600; padding: 2px 8px; border-radius: 10px; margin-top: 5px; }
+.replay { position: absolute; left: 12px; right: 60px; bottom: 12px; background: #fff; border-radius: 10px; padding: 8px 12px; display: flex; gap: 12px; align-items: center; font-size: 11px; box-shadow: 0 1px 4px rgba(0,0,0,.15); }
+.replay .bar { flex: 1; height: 6px; border-radius: 3px; background: #e5e7eb; position: relative; }
+.replay .bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 58%; background: var(--brand); border-radius: 3px; }
+.replay .bar u { position: absolute; left: 58%; top: 50%; width: 14px; height: 14px; margin: -7px; border-radius: 50%; background: #fff; border: 3px solid var(--brand); }
+.replay .play { width: 28px; height: 28px; border-radius: 50%; background: var(--brand); color: #fff; display: grid; place-items: center; }
+
+/* attendance */
+table { width: 100%; border-collapse: collapse; font-size: 12px; }
+th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); font-weight: 600; background: #f9fafb; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+td { padding: 10px 12px; border-bottom: 1px solid #f3f4f6; vertical-align: middle; }
+td .t { font-weight: 600; color: var(--ink); } td .p { color: var(--muted); font-size: 11px; margin-top: 2px; max-width: 190px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.flag { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; font-weight: 600; padding: 2px 7px; border-radius: 10px; margin: 1px 2px 1px 0; }
+.stt { font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 10px; }
+.act { display: flex; gap: 6px; }
+.act span { width: 28px; height: 28px; border-radius: 7px; display: grid; place-items: center; border: 1px solid var(--line); }
+tr.hl { background: #fffbeb; }
+.inner { position: absolute; }
+td.nw, td .t { white-space: nowrap; }
+.cap { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); }
+</style>
+</head>
+<body>
+<script>
+// ---- tiny icon set (lucide-style strokes) ----
+const P = {
+  dash: '<rect x="3" y="3" width="7" height="9"/><rect x="14" y="3" width="7" height="5"/><rect x="14" y="12" width="7" height="9"/><rect x="3" y="16" width="7" height="5"/>',
+  task: '<path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/>',
+  target: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/>',
+  users: '<path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/>',
+  file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M16 13H8M16 17H8"/>',
+  cart: '<circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.7 13.4a2 2 0 0 0 2 1.6h9.7a2 2 0 0 0 2-1.6L23 6H6"/>',
+  receipt: '<path d="M4 2v20l3-2 3 2 3-2 3 2 3-2 1 .7V2l-3 2-3-2-3 2-3-2-3 2z"/><path d="M8 8h8M8 12h8"/>',
+  pinmap: '<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/>',
+  chart: '<path d="M3 3v18h18"/><path d="M7 16v-5M12 16V8M17 16v-9"/>',
+  gear: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  map: '<path d="M1 6v16l7-4 8 4 7-4V2l-7 4-8-4-7 4z"/><path d="M8 2v16M16 6v16"/>',
+  route: '<circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/>',
+  cal: '<rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+  alert: '<path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="M21 21l-4.3-4.3"/>',
+  nav: '<path d="M3 11l19-9-9 19-2-8-8-2z"/>',
+  pause: '<circle cx="12" cy="12" r="10"/><path d="M10 15V9M14 15V9"/>',
+  clockx: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  bat: '<rect x="2" y="7" width="16" height="10" rx="2"/><path d="M22 11v2"/>',
+  road: '<path d="M4 19L8 5M20 19L16 5M12 6v2M12 11v2M12 16v2"/>',
+  down: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+  chev: '<path d="M6 9l6 6 6-6"/>', left: '<path d="M15 18l-6-6 6-6"/>', right: '<path d="M9 18l6-6-6-6"/>',
+  check: '<path d="M20 6L9 17l-5-5"/>', x: '<path d="M18 6L6 18M6 6l12 12"/>', eye: '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/>',
+  flag: '<path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1zM4 22v-7"/>', stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  wifi: '<path d="M1 1l22 22M16.7 11.1A11 11 0 0 1 19 12.6M5 12.6a11 11 0 0 1 5.2-2.5M10.7 5A16 16 0 0 1 22.6 9M1.4 9a16 16 0 0 1 4.7-2.9M8.5 16.1a6 6 0 0 1 7 0M12 20h.01"/>',
+  shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>', phone: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/>',
+  play: '<path d="M7 4l13 8-13 8z" fill="currentColor"/>', layers: '<path d="M12 2l10 5-10 5L2 7z"/><path d="M2 17l10 5 10-5M2 12l10 5 10-5"/>',
+  rupee: '<path d="M6 3h12M6 8h12M6 13l8.5 8M6 13h3a5 5 0 0 0 0-10"/>', fp: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
+};
+const I = (n, s = 16, extra = '') => `<svg class="i" viewBox="0 0 24 24" style="width:${s}px;height:${s}px;${extra}">${P[n]}</svg>`;
+
+function fitInner(m, w, h) {
+  const inner = m.querySelector('.inner'); const W = m.clientWidth, H = m.clientHeight;
+  const k = Math.max(W / w, H / h);
+  Object.assign(inner.style, { width: w * k + 'px', height: h * k + 'px', left: (W - w * k) / 2 + 'px', top: (H - h * k) / 2 + 'px' });
+}
+// ---- drawn stand-in for the map tiles (OSM-like colours), seeded so all screens match ----
+function mapSvg(w, h, seed) {
+  let s = seed; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+  let o = `<svg class="bgmap" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice"><rect width="${w}" height="${h}" fill="#f2efe9"/>`;
+  // blocks / parks / water
+  for (let k = 0; k < 9; k++) { const x = rnd() * w, y = rnd() * h; o += `<rect x="${x}" y="${y}" width="${60 + rnd() * 120}" height="${40 + rnd() * 90}" rx="6" fill="#d6ead0"/>`; }
+  o += `<path d="M${w * .72} 0 C ${w * .68} ${h * .3}, ${w * .86} ${h * .5}, ${w * .8} ${h}" stroke="#aad3df" stroke-width="26" fill="none"/>`;
+  // minor streets: a bent grid
+  const st = (d, wd, c) => `<path d="${d}" stroke="${c}" stroke-width="${wd}" fill="none" stroke-linecap="round"/>`;
+  let minor = '';
+  for (let x = 30; x < w; x += 55 + rnd() * 30) minor += `M${x} 0 L${x + (rnd() - .5) * 60} ${h} `;
+  for (let y = 25; y < h; y += 50 + rnd() * 30) minor += `M0 ${y} L${w} ${y + (rnd() - .5) * 50} `;
+  o += st(minor, 7, '#e3ddd2') + st(minor, 5, '#ffffff');
+  // main roads (ring road + two arterials)
+  const main = `M0 ${h * .62} C ${w * .3} ${h * .55}, ${w * .55} ${h * .75}, ${w} ${h * .58} M${w * .32} 0 C ${w * .36} ${h * .4}, ${w * .28} ${h * .7}, ${w * .34} ${h} M${w * .1} ${h * .1} C ${w * .4} ${h * .22}, ${w * .7} ${h * .15}, ${w} ${h * .28}`;
+  o += st(main, 13, '#e4c08a') + st(main, 10, '#fcd6a4');
+  o += `<text x="${w * .44}" y="${h * .655}" font-size="11" fill="#8a6d45" font-family="R" transform="rotate(4 ${w * .44} ${h * .655})">150 Feet Ring Rd</text>`;
+  o += `<text x="${w * .5}" y="${h * .2}" font-size="11" fill="#8a6d45" font-family="R">Kalavad Rd</text>`;
+  return o + '</svg>';
+}
+
+const sidebar = `
+<aside class="side">
+  <div class="brand"><div class="logo">MT</div><div><b>MY TEAMS</b><small>ADMIN PORTAL</small></div></div>
+  <div class="me"><div class="av">AD</div><div><p>Admin</p><span>isunsoil</span></div></div>
+  <nav class="nav"><div class="h">MAIN MENU</div>
+    <a>${I('dash')}Dashboard</a><a>${I('task')}Tasks & Follow-up</a><a>${I('target')}Leads</a><a>${I('users')}Customers</a>
+    <a>${I('file')}Sales & Invoices</a><a>${I('cart')}Purchase</a><a>${I('receipt')}Expenses</a>
+    <a class="on">${I('pinmap')}Field Tracking</a>
+    <a>${I('chart')}Reports & DSR</a><a>${I('gear')}Settings</a>
+  </nav>
+  <div class="out">${I('logout')}Sign Out</div>
+</aside>`;
+
+const tabs = (on) => `<div class="tabs">${[
+  ['map', 'Live map'], ['route', 'Day route'], ['cal', 'Attendance'], ['alert', 'Alerts', 3], ['chart', 'Reports'], ['gear', 'Geo settings'],
+].map(([ic, t, b]) => `<a class="${t === on ? 'on' : ''}">${I(ic, 15)}${t}${b ? `<span class="b">${b}</span>` : ''}</a>`).join('')}</div>`;
+
+const header = (sub, right) => `<div class="top"><div><h1>Field Tracking</h1><p>${sub}</p></div><div class="sp"></div>${right}</div>`;
+
+const C = { mov: '#059669', still: '#2563eb', stale: '#9ca3af', alert: '#e11d48', off: '#d1d5db' };
+const staff = [
+  ['RP', 'Ravi Patel', 'mov', 'Moving · 24 km/h', '1 min ago', '12.1 km', 76],
+  ['NS', 'Neha Shah', 'still', 'At Shree Ganesh Traders · 35 min', '2 min ago', '9.2 km', 61],
+  ['AJ', 'Amit Joshi', 'alert', 'GPS turned off', '18 min ago', '22.7 km', 34],
+  ['PM', 'Pooja Mehta', 'mov', 'Moving · 31 km/h', 'just now', '27.1 km', 88],
+  ['KD', 'Kiran Desai', 'stale', 'No update for 42 min', '42 min ago', '6.5 km', 12],
+  ['SR', 'Sanjay Rathod', 'still', 'Still · 12 min', '1 min ago', '14.9 km', 70],
+  ['MI', 'Meera Iyer', 'mov', 'Moving · 18 km/h', '3 min ago', '11.3 km', 54],
+  ['RV', 'Rahul Vora', 'alert', 'Fake GPS detected', '5 min ago', '0.8 km', 93],
+  ['DK', 'Dev Kapoor', 'mov', 'Moving · 27 km/h', '1 min ago', '31.6 km', 66],
+];
+
+// =============================== 1. LIVE MAP ===============================
+document.write(`<div class="screen" id="s1">${sidebar}<div class="main">
+${header('Where your field staff are right now · isunsoil', `<span class="live"><i class="dot pulse"></i>Live · refreshes every minute</span><span class="sel">${I('users', 14)}All teams${I('chev', 14)}</span>`)}
+${tabs('Live map')}
+<div class="kpis">
+  <div class="kpi"><div class="ic" style="background:var(--brand-soft);color:var(--brand)">${I('users', 18)}</div><div><b>14 <small>/ 18</small></b><span>On duty now</span></div></div>
+  <div class="kpi"><div class="ic" style="background:var(--green-soft);color:var(--green)">${I('nav', 18)}</div><div><b>8</b><span>Moving</span></div></div>
+  <div class="kpi"><div class="ic" style="background:var(--blue-soft);color:var(--blue)">${I('pause', 18)}</div><div><b>3</b><span>Still / at a visit</span></div></div>
+  <div class="kpi"><div class="ic" style="background:#f3f4f6;color:#6b7280">${I('clockx', 18)}</div><div><b>1</b><span>No update 15+ min</span></div></div>
+  <div class="kpi"><div class="ic" style="background:var(--red-soft);color:var(--red)">${I('alert', 18)}</div><div><b>2</b><span>Need attention</span></div></div>
+  <div class="kpi"><div class="ic" style="background:var(--amber-soft);color:var(--amber)">${I('road', 18)}</div><div><b>214.6 <small>km</small></b><span>Travelled today</span></div></div>
+</div>
+<div class="row">
+  <div class="card list">
+    <div class="hd"><div class="search">${I('search', 14)}Search staff…</div>
+      <div class="chips"><span class="chip on">All 14</span><span class="chip"><i class="dot" style="background:${C.mov}"></i>Moving 8</span><span class="chip"><i class="dot" style="background:${C.still}"></i>Still 3</span><span class="chip"><i class="dot" style="background:${C.stale}"></i>1</span><span class="chip"><i class="dot" style="background:${C.alert}"></i>2</span></div>
+    </div>
+    ${staff.slice(0, 8).map(([ini, nm, k, sub, ago, km, bat], i) => `
+    <div class="st ${i === 0 ? 'sel' : ''}">
+      <div class="av2" style="background:${k === 'stale' ? '#9ca3af' : 'var(--brand)'}">${ini}<i style="background:${C[k]}"></i></div>
+      <div style="min-width:0"><div class="nm">${nm}</div><div class="sub ${k === 'alert' ? 'bad' : k === 'stale' ? 'warn' : ''}">${k === 'alert' ? I('alert', 12) : ''}${sub}</div></div>
+      <div class="r"><b>${km}</b>${ago} · <span class="${bat < 20 ? 'bad' : ''}">${bat}%</span></div>
+    </div>`).join('')}
+  </div>
+  <div class="card map" id="m1"></div>
+</div></div></div>`);
+
+{
+  const m = document.getElementById('m1'); const w = 880, h = 560;
+  m.innerHTML = '<div class="inner"></div>'; const L = m.querySelector('.inner'); fitInner(m, w, h);
+  L.innerHTML = mapSvg(w, h, 7);
+  const pins = [[300, 300, 0], [470, 210, 1], [610, 380, 2], [180, 160, 3], [740, 120, 4], [520, 470, 5], [120, 420, 6], [690, 260, 7], [380, 90, 8]];
+  // Ravi's route today (thin line behind his pin)
+  L.innerHTML += `<svg class="bgmap" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice"><path d="M110 520 L150 470 L170 400 L230 380 L260 330 L300 300" stroke="#3949ab" stroke-width="4" fill="none" stroke-linejoin="round" opacity=".55"/></svg>`;
+  for (const [x, y, i] of pins) {
+    const [ini, , k] = staff[i];
+    L.innerHTML += `<div class="pin ${i === 0 ? 'big' : ''}" style="left:${x / w * 100}%;top:${y / h * 100}%;background:${C[k]}">${ini}</div>`;
+  }
+  L.innerHTML += `<div class="pop" style="left:calc(${300 / w * 100}% - 135px);bottom:calc(${(1 - 300 / h) * 100}% + 30px)">
+    <h4>Ravi Patel <span class="tag" style="background:var(--green-soft);color:var(--green)">● MOVING</span></h4>
+    <div class="kv"><div><span>Last update</span><b>1 min ago</b></div><div><span>Speed</span><b>24 km/h</b></div>
+      <div><span>Today</span><b>12.1 km</b></div><div><span>On duty</span><b>3 h 40 min</b></div>
+      <div><span>Battery</span><b>76%</b></div><div><span>Accuracy</span><b>±6 m</b></div></div>
+    <div class="addr">${I('pinmap', 14, 'color:#6b7280;margin-top:1px')}Kalavad Rd, near Mavdi Circle, Rajkot 360004</div>
+    <div style="display:flex;gap:8px"><span class="btn pri sm" style="flex:1;justify-content:center">${I('route', 13)}Open day route</span><span class="btn sm">${I('phone', 13)}Call</span></div>
+  </div>`;
+  m.innerHTML += `<div class="mapbtns"><div>+</div><div>−</div><div>${I('layers', 16)}</div></div>
+    <div class="legend"><span><i class="dot" style="background:${C.mov}"></i>Moving</span><span><i class="dot" style="background:${C.still}"></i>Still</span><span><i class="dot" style="background:${C.stale}"></i>No update 15+ min</span><span><i class="dot" style="background:${C.alert}"></i>Alert</span></div>
+    <div class="osm">© OpenStreetMap</div>`;
+}
+
+// =============================== 2. DAY ROUTE ===============================
+const tl = [
+  ['in', '09:12 AM', '<b>Punch in</b>', 'Supad Complex, 150 Feet Ring Rd, Kidwai Nagar, Rajkot', ''],
+  ['tr', '', '<b>Travelled 4.2 km</b> · 18 min', '', ''],
+  ['st', '09:30 – 10:15', '<b>Stop 1</b> · 45 min', 'Shree Ganesh Traders, Kalavad Rd, Mavdi', `<span class="badge" style="background:var(--green-soft);color:var(--green)">${I('check', 11)}Visit · at lead location (32 m)</span>`],
+  ['tr', '', '<b>Travelled 6.8 km</b> · 26 min', '', ''],
+  ['gap', '10:41 – 11:06', '<b>GPS turned off</b> · 25 min', 'Route here is not known (dashed on the map)', ''],
+  ['st', '11:20 – 12:05', '<b>Stop 2</b> · 45 min', 'Om Agro Centre, Gondal Rd, Rajkot', `<span class="badge" style="background:var(--amber-soft);color:var(--amber)">${I('alert', 11)}Visit · 1.8 km away from lead location</span>`],
+  ['tr', '', '<b>Travelled 7.4 km</b> · 31 min', '', ''],
+  ['out', '01:52 PM', '<b>Punch out</b>', 'Yagnik Rd, Jagnath Plot, Rajkot', ''],
+];
+const mk = { in: ['#059669', I('flag', 13)], out: ['#e11d48', I('stop', 12)], st: ['#6a1b9a', ''], gap: ['#d97706', I('wifi', 13)], tr: ['', I('road', 13)] };
+let stopNo = 0;
+document.write(`<div class="screen" id="s2">${sidebar}<div class="main">
+${header('One person’s day: the route, stops, visits and km', `<span class="btn">${I('down', 14)}Export PDF</span>`)}
+${tabs('Day route')}
+<div style="display:flex;gap:12px;align-items:center">
+  <div class="filters"><span class="sel"><span class="av2" style="width:22px;height:22px;font-size:9px;background:var(--brand)">RP</span>Ravi Patel${I('chev', 14)}</span>
+    <span class="sel">${I('left', 14)}</span><span class="sel">${I('cal', 14)}Thu, 11 Dec 2026</span><span class="sel">${I('right', 14)}</span></div>
+  <div style="flex:1"></div>
+  <div class="sum"><div><b>18.4 km</b><span>Distance</span></div><div><b>4 h 40 min</b><span>On duty</span></div><div><b>2</b><span>Stops</span></div><div><b>2</b><span>Visits</span></div><div><b class="warn">25 min</b><span>GPS off</span></div><div><b>₹64</b><span>Travel allow.</span></div></div>
+</div>
+<div class="row">
+  <div class="card map" id="m2"></div>
+  <div class="card tl"><div class="hd">Timeline<span style="flex:1"></span><span class="chip">Bike</span></div><div class="body">
+  ${tl.map(([k, tm, t, ad, extra], i) => `
+    <div class="ev ${k === 'tr' ? 'travel' : ''}">
+      <div class="mk"><div class="c" style="background:${mk[k][0]}">${k === 'st' ? ++stopNo : mk[k][1]}</div>${i < tl.length - 1 ? '<div class="ln"></div>' : ''}</div>
+      <div class="tx"><div style="display:flex;gap:8px"><div style="flex:1">${t}</div><div class="tm">${tm}</div></div>${ad ? `<div class="ad">${ad}</div>` : ''}${extra}</div>
+    </div>`).join('')}
+  </div></div>
+</div></div></div>`);
+
+{
+  const m = document.getElementById('m2'); const w = 880, h = 560;
+  m.innerHTML = '<div class="inner"></div>'; const L = m.querySelector('.inner'); fitInner(m, w, h);
+  L.innerHTML = mapSvg(w, h, 31);
+  const pts = (a) => a.map(([x, y]) => `${x},${y}`).join(' ');
+  const r1 = [[120, 470], [160, 430], [170, 360], [240, 330], [260, 260], [330, 240]];
+  const r2 = [[330, 240], [420, 230], [470, 180], [540, 170]];
+  const gap = [[540, 170], [620, 210]];
+  const r3 = [[620, 210], [640, 280], [600, 330], [640, 400], [720, 420], [760, 480]];
+  L.innerHTML += `<svg class="bgmap" viewBox="0 0 ${w} ${h}" preserveAspectRatio="xMidYMid slice">
+    ${[r1, r2, r3].map(r => `<polyline points="${pts(r)}" stroke="#fff" stroke-width="9" fill="none" stroke-linejoin="round" stroke-linecap="round"/><polyline points="${pts(r)}" stroke="#3949ab" stroke-width="5" fill="none" stroke-linejoin="round" stroke-linecap="round"/>`).join('')}
+    <polyline points="${pts(gap)}" stroke="#e11d48" stroke-width="4" stroke-dasharray="8 7" fill="none"/>
+    ${[...r1, ...r2, ...r3].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3.5" fill="#fff" stroke="#3949ab" stroke-width="2"/>`).join('')}
+  </svg>`;
+  const pin = (x, y, bg, inner, cls = '') => `<div class="pin ${cls}" style="left:${x / w * 100}%;top:${y / h * 100}%;background:${bg}">${inner}</div>`;
+  L.innerHTML += pin(120, 470, '#059669', I('flag', 14)) + pin(760, 480, '#e11d48', I('stop', 13)) + pin(330, 240, '#6a1b9a', '1') + pin(640, 280, '#6a1b9a', '2')
+    + `<div class="pin" style="left:${335 / w * 100}%;top:${205 / h * 100}%;width:26px;height:26px;background:#059669;border-width:2px">${I('check', 12)}</div>`
+    + `<div class="pin" style="left:${700 / w * 100}%;top:${250 / h * 100}%;width:26px;height:26px;background:#d97706;border-width:2px">${I('alert', 12)}</div>`;
+  m.innerHTML += `<div class="mapbtns"><div>+</div><div>−</div><div>${I('layers', 16)}</div></div>
+    <div class="replay"><span class="play">${I('play', 12)}</span><b style="color:var(--ink)">11:48 AM</b><div class="bar"><i></i><u></u></div><span>Replay the day · 1×</span></div>
+    <div class="osm">© OpenStreetMap</div>`;
+}
+
+// =============================== 3. ATTENDANCE ===============================
+const rows = [
+  ['RP', 'Ravi Patel', '09:12 AM', 'Supad Complex, 150 Feet Ring Rd', '01:52 PM', 'Yagnik Rd, Jagnath Plot', '4 h 40 m', '18.4', 'Bike', '₹64', [['amber', 'GPS off 25 min']], 'Pending'],
+  ['NS', 'Neha Shah', '09:05 AM', 'Kalavad Rd, Mavdi', '06:41 PM', 'Kalavad Rd, Mavdi', '9 h 36 m', '24.9', 'Bike', '₹87', [], 'Approved'],
+  ['AJ', 'Amit Joshi', '09:48 AM', 'Gondal Rd, Rajkot', '09:00 PM', 'Auto punch-out', '11 h 12 m', '41.3', 'Car', '₹372', [['red', 'Late in'], ['amber', 'Auto punch-out']], 'Pending'],
+  ['PM', 'Pooja Mehta', '08:57 AM', 'University Rd, Panchayat Nagar', '07:10 PM', 'Race Course Ring Rd, Sadar', '10 h 13 m', '52.6', 'Car', '₹473', [], 'Approved'],
+  ['RV', 'Rahul Vora', '10:02 AM', 'Mavdi Main Rd', '06:15 PM', 'Mavdi Main Rd', '8 h 13 m', '0.8', 'Bike', '₹3', [['red', 'Fake GPS'], ['red', 'Late in']], 'Rejected'],
+  ['KD', 'Kiran Desai', '09:20 AM', 'Kuvadva Rd, Rajkot', '—', 'Still on duty', '8 h 31 m', '6.5', 'Bike', '—', [['grey', 'No update 42 min']], 'On duty'],
+  ['SR', 'Sanjay Rathod', '09:00 AM', 'Amin Marg, Rajkot', '06:30 PM', 'Amin Marg, Rajkot', '9 h 30 m', '33.2', 'Bike', '₹116', [], 'Approved'],
+  ['MI', 'Meera Iyer', '09:14 AM', 'Nana Mava Rd', '05:58 PM', 'Nana Mava Rd', '8 h 44 m', '29.7', 'Bike', '₹104', [], 'Pending'],
+  ['DK', 'Dev Kapoor', '08:49 AM', 'Morbi Rd, Rajkot', '07:22 PM', 'Morbi Rd, Rajkot', '10 h 33 m', '61.0', 'Car', '₹549', [], 'Approved'],
+];
+const flagC = { red: ['var(--red-soft)', 'var(--red)'], amber: ['var(--amber-soft)', 'var(--amber)'], grey: ['#f3f4f6', '#6b7280'] };
+const stC = { Approved: ['var(--green-soft)', 'var(--green)'], Pending: ['var(--amber-soft)', 'var(--amber)'], Rejected: ['var(--red-soft)', 'var(--red)'], 'On duty': ['var(--blue-soft)', 'var(--blue)'] };
+document.write(`<div class="screen" id="s3">${sidebar}<div class="main">
+${header('Daily register: punch in / out, place, hours, km and travel allowance', `<span class="btn out2">${I('down', 14)}Export Excel</span><span class="btn pri">${I('check', 14)}Approve selected (3)</span>`)}
+${tabs('Attendance')}
+<div style="display:flex;gap:10px;align-items:center">
+  <span class="sel">${I('left', 14)}</span><span class="sel">${I('cal', 14)}Thu, 11 Dec 2026</span><span class="sel">${I('right', 14)}</span>
+  <span class="sel">${I('users', 14)}All teams${I('chev', 14)}</span>
+  <div class="chips" style="margin-left:6px"><span class="chip">All 18</span><span class="chip on">Needs review 3</span><span class="chip">Approved 4</span><span class="chip">Rejected 1</span><span class="chip">Absent 2</span></div>
+  <div style="flex:1"></div>
+  <div class="search" style="width:220px;background:#fff">${I('search', 14)}Search staff…</div>
+</div>
+<div class="card" style="flex:1">
+<table>
+  <tr><th style="width:28px"><input type="checkbox"></th><th>Staff</th><th>Punch in</th><th>Punch out</th><th>On duty</th><th style="text-align:right">Km</th><th>Vehicle</th><th style="text-align:right">Travel allow.</th><th>Flags</th><th>Status</th><th style="text-align:right">Actions</th></tr>
+  ${rows.map(([ini, nm, it, ip, ot, op, dur, km, veh, ta, flags, stt]) => `
+  <tr class="${stt === 'Pending' ? 'hl' : ''}">
+    <td><input type="checkbox" ${stt === 'Pending' ? 'checked' : ''}></td>
+    <td><div style="display:flex;gap:8px;align-items:center"><span class="av2" style="width:28px;height:28px;font-size:10px;background:var(--brand-soft);color:var(--brand)">${ini}</span><span class="t">${nm}</span></div></td>
+    <td><div class="t">${it}</div><div class="p">${I('pinmap', 10)} ${ip}</div></td>
+    <td><div class="t">${ot}</div><div class="p">${ot === '—' ? '' : I('pinmap', 10)} ${op}</div></td>
+    <td class="nw">${dur}</td><td style="text-align:right" class="t">${km}</td><td>${veh}</td><td style="text-align:right;font-weight:700;color:var(--green)">${ta}</td>
+    <td>${flags.length ? flags.map(([c, t]) => `<span class="flag" style="background:${flagC[c][0]};color:${flagC[c][1]}">${t}</span>`).join('') : '<span style="color:#d1d5db">—</span>'}</td>
+    <td><span class="stt" style="background:${stC[stt][0]};color:${stC[stt][1]}">${stt}</span></td>
+    <td><div class="act" style="justify-content:flex-end"><span title="View route" style="color:var(--brand)">${I('route', 14)}</span>${stt === 'Pending' ? `<span style="color:var(--green)">${I('check', 14)}</span><span style="color:var(--red)">${I('x', 14)}</span>` : ''}</div></td>
+  </tr>`).join('')}
+</table>
+<div style="padding:12px;border-top:1px solid var(--line);display:flex;justify-content:space-between;font-size:12px;color:var(--muted)"><span>9 of 18 staff · totals: <b style="color:var(--ink)">268.4 km</b> · <b style="color:var(--green)">₹1,768</b> travel allowance</span><span>Approved days create the travel expense automatically</span></div>
+</div>
+</div></div>`);
+</script>
+</body>
+</html>
