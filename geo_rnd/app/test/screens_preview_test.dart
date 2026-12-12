@@ -106,7 +106,6 @@ List<dynamic> sampleDay(DateTime day) {
         'out_lat': last['lat'],
         'out_lng': last['lng'],
         'km_total': double.parse((km * 1.02 / 1000).toStringAsFixed(2)),
-        'vehicle': 'Bike',
         'in_status': 'ok',
         'out_auto': false,
         'out_mocked': false,
@@ -377,11 +376,11 @@ void main() {
     String d(int ago) => now.subtract(Duration(days: ago)).toIso8601String().substring(0, 10);
     DateTime at(int ago, int h, int m) => DateTime(now.year, now.month, now.day - ago, h, m);
     final rows = [
-      {'work_date': d(0), 'in_at': at(0, 9, 2).toUtc().toIso8601String(), 'out_at': null, 'km_total': 18.4, 'vehicle': 'Bike', 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
-      {'work_date': d(1), 'in_at': at(1, 9, 5).toUtc().toIso8601String(), 'out_at': at(1, 18, 40).toUtc().toIso8601String(), 'km_total': 42.6, 'vehicle': 'Bike', 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
-      {'work_date': d(2), 'in_at': at(2, 9, 30).toUtc().toIso8601String(), 'out_at': at(2, 21, 0).toUtc().toIso8601String(), 'km_total': 31.2, 'vehicle': 'Car', 'in_status': 'ok', 'out_auto': true, 'out_mocked': false},
-      {'work_date': d(3), 'in_at': at(3, 10, 1).toUtc().toIso8601String(), 'out_at': at(3, 17, 15).toUtc().toIso8601String(), 'km_total': 8.75, 'vehicle': 'Bike', 'in_status': 'mock', 'out_auto': false, 'out_mocked': false},
-      {'work_date': d(5), 'in_at': at(5, 8, 55).toUtc().toIso8601String(), 'out_at': at(5, 19, 2).toUtc().toIso8601String(), 'km_total': 56.1, 'vehicle': 'Bike', 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
+      {'work_date': d(0), 'in_at': at(0, 9, 2).toUtc().toIso8601String(), 'out_at': null, 'km_total': 18.4, 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
+      {'work_date': d(1), 'in_at': at(1, 9, 5).toUtc().toIso8601String(), 'out_at': at(1, 18, 40).toUtc().toIso8601String(), 'km_total': 42.6, 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
+      {'work_date': d(2), 'in_at': at(2, 9, 30).toUtc().toIso8601String(), 'out_at': at(2, 21, 0).toUtc().toIso8601String(), 'km_total': 31.2, 'in_status': 'ok', 'out_auto': true, 'out_mocked': false},
+      {'work_date': d(3), 'in_at': at(3, 10, 1).toUtc().toIso8601String(), 'out_at': at(3, 17, 15).toUtc().toIso8601String(), 'km_total': 8.75, 'in_status': 'mock', 'out_auto': false, 'out_mocked': false},
+      {'work_date': d(5), 'in_at': at(5, 8, 55).toUtc().toIso8601String(), 'out_at': at(5, 19, 2).toUtc().toIso8601String(), 'km_total': 56.1, 'in_status': 'ok', 'out_auto': false, 'out_mocked': false},
     ];
     await tester.pumpWidget(app(HistoryScreen(
       demo: (
