@@ -130,12 +130,32 @@ Role rights: new module key `geo_tracking` in Settings → Roles ("View live map
 Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-time "Keep MyTeams running" help screen per brand (disable battery optimisation / enable autostart). Missing data from a killed app shows up as a **gap** alert, so managers can see it.
 
 ### 4.3 Screens / changes
-1. **Dashboard punch card** (`dashboard_screen.dart`, only when `geo_attendance` is on): status, Punch In/Out button, time on duty, today's km.
+**Decided (user, Dec 2026):** the Dashboard gets two things, nothing else to find:
+- a **Punch In / Punch Out card** right under the welcome banner, and
+- a **"Geo Tracking" module tile** in the HRM section (next to Expenses) that opens the **Live Tracking screen directly**
+  (map + status card, Route list, Check settings; admin/manager can switch staff and day there).
+
+```
+┌──────────────────────────────┐
+│ Welcome, Kishan              │
+├──────────────────────────────┤
+│ ● On duty since 09:12 AM     │   ← punch card (geo_attendance on)
+│ 3 h 40 min · 18.4 km         │
+│ [ Punch Out ]   ⚠ 1 setting  │
+├──────────────────────────────┤
+│ CRM   Leads Customers Sales… │
+│ HRM   Expenses  Geo Tracking │   ← tile → Live Tracking screen
+└──────────────────────────────┘
+```
+
+1. **Dashboard punch card** (`dashboard_screen.dart`, only when `geo_attendance` is on): status, Punch In/Out button, time on duty, today's km, settings warning with Fix.
+1b. **Geo Tracking tile** (HRM section, only when `geo_tracking` is on + role right): opens Live Tracking directly (the R&D `live_tracking_screen.dart`). Same item in the side menu.
 2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → selfie if required → vehicle choice if TA is on.
 3. **Tracking service** (`lib/features/geo/tracking_service.dart`): starts on Punch In, restarts after phone reboot if still punched in, writes to `sqflite`, uploads every 5 min / 20 points, logs `gps_off`, `mock`, `permission_lost` events, stops on Punch Out.
 4. **Visit check-in** (`add_visit_screen.dart`): takes a fix on start and end, shows "At lead location ✓ (45 m)" or "Away (2.3 km)". If the lead has no `lat_long`, offers **"Save this as the lead's location"**.
-5. **My Day** (`lib/features/geo/my_day_screen.dart`): staff's own map/timeline, km, visits — transparency for staff.
-6. Drawer item "Attendance" + route `/attendance`, shown only when switch + role allow.
+5. **Inside Live Tracking** (no separate "My Day" screen): staff see their own day there (map, Route list, history by
+   day); admin/manager pick any staff they may see. Timeline map view opens from the Route list.
+6. Drawer item "Geo Tracking" + route `/geo-tracking` → the same Live Tracking screen, shown only when switch + role allow.
 
 ---
 
