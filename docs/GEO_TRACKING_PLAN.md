@@ -183,7 +183,7 @@ New sidebar module **"Field Tracking"** (shown when switch on + role right). Map
 |-----|---------------|
 | **Live map** | every on-duty staff as a pin: green = moving, blue = still, grey = no update > 15 min, red = alert. Click → last update, battery, today's km, open timeline. Refresh every 60 s. |
 | **Timeline** | pick staff + date → route line, numbered stops (stayed > 10 min), punch in/out pins, visit pins (✓ at location / ⚠ away), gaps shown dashed, slider to replay the day, total km. |
-| **Attendance** | daily register: in/out time, in/out place (map link), fake-GPS flag, km. Filter "Needs review". Approve / Reject with note. Excel export. |
+| **Attendance** | daily register: in/out time, in/out place (map link), hours, km, warnings (late in, GPS off, auto punch-out, no update). **Every day counts as present automatically – no approve/reject.** Only a day where **fake GPS was caught during duty** needs the admin: **Valid** (counts) or **Not valid** (not counted, note required). Punch in with fake GPS is already refused. Excel export. |
 | **Alerts** | fake GPS, GPS off, permission removed, tracking gaps. |
 | **Reports** | monthly per staff: days present, late punches, hours, km, visits at location %. Excel/PDF export. |
 
