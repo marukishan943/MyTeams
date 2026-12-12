@@ -72,8 +72,8 @@ All new tables get `company_id uuid NOT NULL DEFAULT public.current_company_id()
 `id, company_id, user_id, staff_name, work_date,`
 `in_at, in_lat, in_lng, in_accuracy_m, in_status ('ok'|'mock'), in_photo_url,`
 `out_at, out_lat, out_lng, out_accuracy_m, out_mocked boolean, out_auto boolean,`
-`vehicle, km_total numeric, km_status ('pending'|'calculated'), expense_id,`
-`review_status ('none'|'approved'|'rejected'), reviewed_by, review_note, created_at, updated_at`
+`km_total numeric, km_status ('pending'|'calculated'),`
+`review_status ('none'|'valid'|'not_valid') – only set for a day with fake GPS during duty, reviewed_by, review_note, created_at, updated_at`
 Unique: `(company_id, user_id, work_date)`.
 
 **`geo_points`** — the route (append-only)
@@ -147,7 +147,7 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
 
 1. **Dashboard punch card** (`dashboard_screen.dart`, only when `geo_attendance` is on): status, Punch In/Out button, time on duty, today's km, settings warning with Fix.
 1b. **Geo Tracking tile** (HRM section, only when `geo_tracking` is on + role right): opens Live Tracking directly (the R&D `live_tracking_screen.dart`). Same item in the side menu.
-2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → selfie if required → vehicle choice (Bike / Car, for information).
+2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → selfie if required. (No vehicle choice – decided Dec 2026.)
 3. **Tracking service** (`lib/features/geo/tracking_service.dart`): starts on Punch In, restarts after phone reboot if still punched in, writes to `sqflite`, uploads every 5 min / 20 points, logs `gps_off`, `mock`, `permission_lost` events, stops on Punch Out.
 4. **Visit check-in** (`add_visit_screen.dart`): takes a fix on start and end, shows "At lead location ✓ (45 m)" or "Away (2.3 km)". If the lead has no `lat_long`, offers **"Save this as the lead's location"**.
 5. **Inside Live Tracking** (no separate "My Day" screen): staff see their own day there (map, Route list, history by

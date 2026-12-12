@@ -309,7 +309,7 @@ ${tabs('Day route')}
 </div>
 <div class="row">
   <div class="card map" id="m2"></div>
-  <div class="card tl"><div class="hd">Timeline<span style="flex:1"></span><span class="chip">Bike</span></div><div class="body">
+  <div class="card tl"><div class="hd">Timeline</div><div class="body">
   ${tl.map(([k, tm, t, ad, extra], i) => `
     <div class="ev ${k === 'tr' ? 'travel' : ''}">
       <div class="mk"><div class="c" style="background:${mk[k][0]}">${k === 'st' ? ++stopNo : mk[k][1]}</div>${i < tl.length - 1 ? '<div class="ln"></div>' : ''}</div>
@@ -343,15 +343,15 @@ ${tabs('Day route')}
 
 // =============================== 3. ATTENDANCE ===============================
 const rows = [
-  ['RP', 'Ravi Patel', '09:12 AM', 'Supad Complex, 150 Feet Ring Rd', '01:52 PM', 'Yagnik Rd, Jagnath Plot', '4 h 40 m', '18.4', 'Bike', [['amber', 'GPS off 25 min']], 'Present'],
-  ['NS', 'Neha Shah', '09:05 AM', 'Kalavad Rd, Mavdi', '06:41 PM', 'Kalavad Rd, Mavdi', '9 h 36 m', '24.9', 'Bike', [], 'Present'],
-  ['AJ', 'Amit Joshi', '09:48 AM', 'Gondal Rd, Rajkot', '09:00 PM', 'Auto punch-out', '11 h 12 m', '41.3', 'Car', [['amber', 'Late in'], ['amber', 'Auto punch-out']], 'Present'],
-  ['PM', 'Pooja Mehta', '08:57 AM', 'University Rd, Panchayat Nagar', '07:10 PM', 'Race Course Ring Rd, Sadar', '10 h 13 m', '52.6', 'Car', [], 'Present'],
-  ['RV', 'Rahul Vora', '10:02 AM', 'Mavdi Main Rd', '06:15 PM', 'Mavdi Main Rd', '8 h 13 m', '0.8', 'Bike', [['red', 'Fake GPS 3× during duty']], 'Decide'],
-  ['KD', 'Kiran Desai', '09:20 AM', 'Kuvadva Rd, Rajkot', '—', 'Still on duty', '8 h 31 m', '6.5', 'Bike', [['grey', 'No update 42 min']], 'On duty'],
-  ['SR', 'Sanjay Rathod', '09:00 AM', 'Amin Marg, Rajkot', '06:30 PM', 'Amin Marg, Rajkot', '9 h 30 m', '33.2', 'Bike', [], 'Present'],
-  ['MI', 'Meera Iyer', '09:14 AM', 'Nana Mava Rd', '05:58 PM', 'Nana Mava Rd', '8 h 44 m', '29.7', 'Bike', [], 'Present'],
-  ['DK', 'Dev Kapoor', '08:49 AM', 'Morbi Rd, Rajkot', '07:22 PM', 'Morbi Rd, Rajkot', '10 h 33 m', '61.0', 'Car', [], 'Present'],
+  ['RP', 'Ravi Patel', '09:12 AM', 'Supad Complex, 150 Feet Ring Rd', '01:52 PM', 'Yagnik Rd, Jagnath Plot', '4 h 40 m', '18.4', [['amber', 'GPS off 25 min']], 'Present'],
+  ['NS', 'Neha Shah', '09:05 AM', 'Kalavad Rd, Mavdi', '06:41 PM', 'Kalavad Rd, Mavdi', '9 h 36 m', '24.9', [], 'Present'],
+  ['AJ', 'Amit Joshi', '09:48 AM', 'Gondal Rd, Rajkot', '09:00 PM', 'Auto punch-out', '11 h 12 m', '41.3', [['amber', 'Late in'], ['amber', 'Auto punch-out']], 'Present'],
+  ['PM', 'Pooja Mehta', '08:57 AM', 'University Rd, Panchayat Nagar', '07:10 PM', 'Race Course Ring Rd, Sadar', '10 h 13 m', '52.6', [], 'Present'],
+  ['RV', 'Rahul Vora', '10:02 AM', 'Mavdi Main Rd', '06:15 PM', 'Mavdi Main Rd', '8 h 13 m', '0.8', [['red', 'Fake GPS 3× during duty']], 'Decide'],
+  ['KD', 'Kiran Desai', '09:20 AM', 'Kuvadva Rd, Rajkot', '—', 'Still on duty', '8 h 31 m', '6.5', [['grey', 'No update 42 min']], 'On duty'],
+  ['SR', 'Sanjay Rathod', '09:00 AM', 'Amin Marg, Rajkot', '06:30 PM', 'Amin Marg, Rajkot', '9 h 30 m', '33.2', [], 'Present'],
+  ['MI', 'Meera Iyer', '09:14 AM', 'Nana Mava Rd', '05:58 PM', 'Nana Mava Rd', '8 h 44 m', '29.7', [], 'Present'],
+  ['DK', 'Dev Kapoor', '08:49 AM', 'Morbi Rd, Rajkot', '07:22 PM', 'Morbi Rd, Rajkot', '10 h 33 m', '61.0', [], 'Present'],
 ];
 const flagC = { red: ['var(--red-soft)', 'var(--red)'], amber: ['var(--amber-soft)', 'var(--amber)'], grey: ['#f3f4f6', '#6b7280'] };
 const stC = { Present: ['var(--green-soft)', 'var(--green)', 'Present'], 'On duty': ['var(--blue-soft)', 'var(--blue)', 'On duty'], Decide: ['var(--red-soft)', 'var(--red)', 'Your decision'] };
@@ -372,13 +372,13 @@ ${tabs('Attendance')}
 </div>
 <div class="card" style="flex:1">
 <table>
-  <tr><th>Staff</th><th>Punch in</th><th>Punch out</th><th>On duty</th><th style="text-align:right">Km</th><th>Vehicle</th><th>Flags</th><th>Day</th><th style="text-align:right">Actions</th></tr>
-  ${rows.map(([ini, nm, it, ip, ot, op, dur, km, veh, flags, stt]) => `
+  <tr><th>Staff</th><th>Punch in</th><th>Punch out</th><th>On duty</th><th style="text-align:right">Km</th><th>Flags</th><th>Day</th><th style="text-align:right">Actions</th></tr>
+  ${rows.map(([ini, nm, it, ip, ot, op, dur, km, flags, stt]) => `
   <tr style="${stt === 'Decide' ? 'background:#fff1f2' : ''}">
     <td><div style="display:flex;gap:8px;align-items:center"><span class="av2" style="width:28px;height:28px;font-size:10px;background:var(--brand-soft);color:var(--brand)">${ini}</span><span class="t">${nm}</span></div></td>
     <td><div class="t">${it}</div><div class="p">${I('pinmap', 10)} ${ip}</div></td>
     <td><div class="t">${ot}</div><div class="p">${ot === '—' ? '' : I('pinmap', 10)} ${op}</div></td>
-    <td class="nw">${dur}</td><td style="text-align:right" class="t">${km}</td><td>${veh}</td>
+    <td class="nw">${dur}</td><td style="text-align:right" class="t">${km}</td>
     <td>${flags.length ? flags.map(([c, t]) => `<span class="flag" style="background:${flagC[c][0]};color:${flagC[c][1]}">${c === 'red' ? I('shield', 10) : ''}${t}</span>`).join('') : '<span style="color:#d1d5db">—</span>'}</td>
     <td><span class="stt" style="background:${stC[stt][0]};color:${stC[stt][1]}">${stC[stt][2]}</span></td>
     <td><div class="act" style="justify-content:flex-end;align-items:center"><span title="View route" style="color:var(--brand)">${I('route', 14)}</span>${stt === 'Decide' ? `<span class="btn sm" style="display:inline-flex;width:auto;height:28px;padding:0 10px;color:var(--green);border-color:#a7f3d0">${I('check', 12)}Valid</span><span class="btn sm" style="display:inline-flex;width:auto;height:28px;padding:0 10px;color:var(--red);border-color:#fecdd3">${I('x', 12)}Not valid</span>` : ''}</div></td>

@@ -31,7 +31,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   bool _busy = false;
   String? _fixText;
   String? _message;
-  String _vehicle = 'Bike';
   Timer? _refresh;
   List<HealthCheck>? _health;
 
@@ -177,7 +176,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         'p_lng': pos.longitude,
         'p_accuracy': pos.accuracy,
         'p_is_mocked': pos.isMocked,
-        'p_vehicle': _vehicle,
         'p_device': device,
       }) as Map);
       final started = await startTracking(
@@ -297,19 +295,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     if (open['in_status'] == 'mock')
                       const Text('⚠ Fake GPS at punch in', style: TextStyle(color: Colors.red)),
                     Text('Distance so far: ${_svc['km'] ?? open['km_total'] ?? 0} km'),
-                    Text('Vehicle: ${open['vehicle'] ?? '-'}'),
-                  ],
-                  if (!onDuty) ...[
-                    const SizedBox(height: 8),
-                    SegmentedButton<String>(
-                      segments: const [
-                        ButtonSegment(value: 'Bike', label: Text('Bike')),
-                        ButtonSegment(value: 'Car', label: Text('Car')),
-                        ButtonSegment(value: 'None', label: Text('Other')),
-                      ],
-                      selected: {_vehicle},
-                      onSelectionChanged: (s) => setState(() => _vehicle = s.first),
-                    ),
                   ],
                   const SizedBox(height: 16),
                   SizedBox(

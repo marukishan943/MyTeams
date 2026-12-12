@@ -245,12 +245,12 @@ async function loadAttendance() {
   if (error) { $('table').textContent = error.message; return; }
   const dur = (a) => { const m = Math.round(((a.out_at ? new Date(a.out_at) : new Date()) - new Date(a.in_at)) / 60000); return Math.floor(m / 60) + 'h ' + (m % 60) + 'm'; };
   const where = (lat, lng) => lat != null ? `<a target="_blank" href="https://www.google.com/maps?q=${lat},${lng}">map</a>` : '–';
-  $('table').innerHTML = data.length ? `<table><tr><th>Staff</th><th>In</th><th>GPS</th><th>In place</th><th>Out</th><th>Out place</th><th>Duty</th><th>Km</th><th>Vehicle</th><th>Device</th><th></th></tr>` +
+  $('table').innerHTML = data.length ? `<table><tr><th>Staff</th><th>In</th><th>GPS</th><th>In place</th><th>Out</th><th>Out place</th><th>Duty</th><th>Km</th><th>Device</th><th></th></tr>` +
     data.map((a) => `<tr><td>${esc(a.profiles?.full_name)}</td><td>${fmtT(a.in_at)}</td><td>${statusTag(a.in_status)}</td>
       <td>${where(a.in_lat, a.in_lng)}</td>
       <td>${a.out_at ? fmtT(a.out_at) + (a.out_auto ? ' <span class="tag grey">auto</span>' : '') : '<span class="tag ok">on duty</span>'}</td>
       <td>${where(a.out_lat, a.out_lng)}${a.out_mocked ? ' <span class="tag bad">mock</span>' : ''}</td>
-      <td>${dur(a)}</td><td>${a.km_total ?? '–'}</td><td>${esc(a.vehicle || '')}</td><td class="muted">${esc(a.device_info || '')}</td>
+      <td>${dur(a)}</td><td>${a.km_total ?? '–'}</td><td class="muted">${esc(a.device_info || '')}</td>
       <td><button class="link" onclick="$('staff').value='${a.user_id}';$('date').value='${a.work_date}';setTab('route')">route</button></td></tr>`).join('') + '</table>'
     : '<p class="muted">No attendance on this date.</p>';
 }
