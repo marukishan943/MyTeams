@@ -14,11 +14,11 @@ Cost target: **free** — no Google Maps key, no paid APIs. Maps use OpenStreetM
 | 2 | **Visit check-in** – lead/customer visit saves GPS and checks distance from the lead's location | Staff (app), Admin/Manager (web) | `geo_visits` |
 | 3 | **Route tracking** – location every few minutes, **only between Punch In and Punch Out** | Staff (app), Admin/Manager (web) | `geo_tracking` (needs `geo_attendance`) |
 | 4 | **Live map + day timeline** – who is where now, route of any day, stops, km | Admin/Manager (web) | part of `geo_tracking` |
-| 5 | **Travel allowance** – daily km × rate, auto-created as a *Pending* Travel expense | Staff, Admin (approves) | `geo_travel_allowance` (needs `geo_tracking`) |
+| ~~5~~ | ~~Travel allowance~~ – **dropped (user, Dec 2026): no allowance of any kind.** km is shown for information only | – | – |
 | 6 | **Fake-GPS / tamper alerts** – mock location, GPS off, permission removed, tracking gaps | Admin/Manager | always on with `geo_tracking` |
 
 What UpTeams has that we match: geo attendance, live tracking, route history, distance, visit check-in with location, visits map.
-Where we go further: fake-GPS detection, tracking-gap alerts, automatic travel allowance into Expenses, staff can see their own timeline.
+Where we go further: fake-GPS detection, tracking-gap alerts, staff can see their own timeline.
 
 ---
 
@@ -42,8 +42,7 @@ During the day
 
 Staff taps "Punch Out" (or auto punch-out at company's day-end time)
    ├─ last fix saved, tracking stops, notification goes away
-   ├─ server calculates the day's km (cleaned)
-   └─ if travel allowance is on → Pending "Travel" expense = km × rate
+   └─ server calculates the day's km (cleaned) – shown on the dashboard, Live Tracking and the web register
 ```
 
 Privacy rule built into the design: **no location is collected before Punch In or after Punch Out.**
@@ -64,7 +63,6 @@ All new tables get `company_id uuid NOT NULL DEFAULT public.current_company_id()
   | `track_min_move_m` | `100` | ignore movement smaller than this |
   | `visit_radius_m` | `300` | visit counts as "at lead location" within this |
   | `auto_punch_out` | `"21:00"` | close open days automatically |
-  | `ta_rates` | `{"Bike": 3.5, "Car": 9}` | ₹ per km by vehicle |
   | `retention_days` | `30` | raw route points kept this long (see §10, Supabase free plan) |
   | `selfie_keep_days` | `60` | punch selfies deleted after this |
 
@@ -88,7 +86,6 @@ Index `(user_id, recorded_at)`. Volume ≈ 300 points/staff/day ≈ 60 KB/staff/
 ### 3.3 Existing tables (nullable columns only)
 - `lead_visits`: `in_lat, in_lng, in_accuracy_m, in_distance_m, out_lat, out_lng, loc_status ('at_location'|'away'|'no_target'|'mock')`
 - same columns on the customer-visit table if/when customer visits get their own table
-- `expenses`: `attendance_id uuid` (links an auto travel-allowance claim to its day)
 
 ### 3.4 Security (RLS) — same hierarchy rule as Expenses
 - **Read:** Admin sees all of the company; Manager sees self + team (`visible_staff_names()`); Staff sees own.
@@ -103,7 +100,7 @@ Index `(user_id, recorded_at)`. Volume ≈ 300 points/staff/day ≈ 60 KB/staff/
   - `geo_auto_punch_out()` + `geo_purge_old_points()` – run daily by `pg_cron`
 
 ### 3.5 Switches
-Add `geo_attendance`, `geo_visits`, `geo_tracking`, `geo_travel_allowance` to `_platform_known_flags()` (SQL) and `admin_portal/src/lib/featureCatalog.ts`, with the dependency rules (`geo_tracking` needs `geo_attendance`, TA needs tracking) enforced in `platform_set_company_feature` like `auto_followups`/`task_manager`.
+Add `geo_attendance`, `geo_visits`, `geo_tracking` to `_platform_known_flags()` (SQL) and `admin_portal/src/lib/featureCatalog.ts`, with the dependency rules (`geo_tracking` needs `geo_attendance`) enforced in `platform_set_company_feature` like `auto_followups`/`task_manager`.
 Role rights: new module key `geo_tracking` in Settings → Roles ("View live map & routes", "Review attendance").
 
 ---
@@ -150,7 +147,7 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
 
 1. **Dashboard punch card** (`dashboard_screen.dart`, only when `geo_attendance` is on): status, Punch In/Out button, time on duty, today's km, settings warning with Fix.
 1b. **Geo Tracking tile** (HRM section, only when `geo_tracking` is on + role right): opens Live Tracking directly (the R&D `live_tracking_screen.dart`). Same item in the side menu.
-2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → selfie if required → vehicle choice if TA is on.
+2. **Punch flow** (`lib/features/geo/punch_screen.dart`): explanation → permission → GPS fix with accuracy meter → selfie if required → vehicle choice (Bike / Car, for information).
 3. **Tracking service** (`lib/features/geo/tracking_service.dart`): starts on Punch In, restarts after phone reboot if still punched in, writes to `sqflite`, uploads every 5 min / 20 points, logs `gps_off`, `mock`, `permission_lost` events, stops on Punch Out.
 4. **Visit check-in** (`add_visit_screen.dart`): takes a fix on start and end, shows "At lead location ✓ (45 m)" or "Away (2.3 km)". If the lead has no `lat_long`, offers **"Save this as the lead's location"**.
 5. **Inside Live Tracking** (no separate "My Day" screen): staff see their own day there (map, Route list, history by
@@ -172,7 +169,7 @@ Phone-brand battery killers (Xiaomi/Redmi, Vivo, Oppo, Realme, Samsung): a one-t
    The map line is drawn only through the points that were counted, so map = km.
    Phone clock wrong by > 2 min → the server corrects the point times (logged as `clock_wrong`).
    (Proven in the R&D: `geo_rnd/supabase/geo_rnd_schema.sql` → `geo_clean_points`, 16 automatic tests in `geo_rnd/supabase/tests/`.)
-7. Save `km_total`; if TA is on, create/refresh a *Pending* expense: category `Travel`, amount = km × `ta_rates[vehicle]`, description "Auto: 42.6 km by Bike on 12 Dec", `attendance_id` set. Admin approves/edits in the existing Expenses screen.
+7. Save `km_total` (for information: no allowance or expense is created from it).
 
 Later option (paid, only if needed): snap to roads with Google Roads API for exact road km.
 
@@ -188,7 +185,7 @@ New sidebar module **"Field Tracking"** (shown when switch on + role right). Map
 | **Timeline** | pick staff + date → route line, numbered stops (stayed > 10 min), punch in/out pins, visit pins (✓ at location / ⚠ away), gaps shown dashed, slider to replay the day, total km. |
 | **Attendance** | daily register: in/out time, in/out place (map link), fake-GPS flag, km. Filter "Needs review". Approve / Reject with note. Excel export. |
 | **Alerts** | fake GPS, GPS off, permission removed, tracking gaps. |
-| **Reports** | monthly per staff: days present, late punches, km, travel allowance, visits at location %. Excel/PDF export. |
+| **Reports** | monthly per staff: days present, late punches, hours, km, visits at location %. Excel/PDF export. |
 
 Also:
 - **Settings → Geo settings panel:** the `geo_settings` values in §3.1 with plain labels.
@@ -204,7 +201,7 @@ Also:
 | **1. Geo attendance** | Punch In/Out with GPS (no geofence) + selfie, Attendance tab on web | SQL (settings, `geo_attendance`, punch functions), punch card + flow in app, web Attendance | 4–5 days |
 | **2. Visit check-in** | GPS on lead visits, distance badge, "save as lead location" | `lead_visits` columns, visit screen, lead detail badge | 2 days |
 | **3. Route tracking** | Foreground service, offline queue, events, live map, timeline | `geo_points`, `geo_events`, tracking service, battery help screen, web Live map + Timeline | 6–8 days |
-| **4. Distance + travel allowance** | Daily km, auto Pending Travel expense, monthly report | km function, `expenses.attendance_id`, Reports tab | 3 days |
+| **4. Distance + reports** | Daily km, monthly report | km function, Reports tab | 2 days |
 | **5. Polish** | Alerts tab, auto punch-out + purge jobs, Quick Questions, staff "My Day" | `pg_cron` jobs, web Alerts, app My Day | 2–3 days |
 
 Each phase is usable on its own and can go live for isunsoil before the next starts.
@@ -261,7 +258,7 @@ Watch out: free projects have **no automatic backups**, and the 500 MB is shared
 1. ~~Geofence~~ – decided: **no geofence**, punch in/out from anywhere.
 2. Selfie at Punch In: yes / no?
 3. Tracking interval: 2 min (default), 5 min (lighter), or 1 min (more exact)?
-4. Travel allowance rates per vehicle (Bike / Car / other)?
+4. ~~Travel allowance~~ – decided: **no allowance**.
 5. Who sees the live map: Admin only, or Managers for their team too?
 6. Auto punch-out time (default 9 pm)?
 7. Do any staff use iPhones? (Plan is Android-first; iPhone needs extra setup.)

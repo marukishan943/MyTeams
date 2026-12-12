@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS public.geo_settings (
     track_interval_s  int  NOT NULL DEFAULT 120 CHECK (track_interval_s BETWEEN 30 AND 900),  -- regular check: GPS on, still-here point, upload
     track_min_move_m  int  NOT NULL DEFAULT 100 CHECK (track_min_move_m BETWEEN 20 AND 1000),  -- a point every 100 m of movement
     max_accuracy_m    int  NOT NULL DEFAULT 50,
-    ta_rates          jsonb NOT NULL DEFAULT '{"Bike": 3.5, "Car": 9}',
+    ta_rates          jsonb NOT NULL DEFAULT '{"Bike": 3.5, "Car": 9}',   -- not used: no travel allowance (kept, columns are never dropped)
     auto_punch_out    time NOT NULL DEFAULT '21:00',
     retention_days    int  NOT NULL DEFAULT 30,
     timezone          text NOT NULL DEFAULT 'Asia/Kolkata',
