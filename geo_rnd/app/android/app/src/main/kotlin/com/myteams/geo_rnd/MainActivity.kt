@@ -1,6 +1,9 @@
 package com.myteams.geo_rnd
 
+import android.app.AppOpsManager
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -49,8 +52,47 @@ class MainActivity : FlutterActivity() {
             "autoTime" to globalOn(Settings.Global.AUTO_TIME, -1),
             "batterySaver" to pm.isPowerSaveMode,
             "unusedExempt" to unusedExempt,
+            "mockApp" to mockLocationApp(),
         )
     }
+
+    /**
+     * Developer options → "Select mock location app": the name of the app chosen there,
+     * "" when none is chosen, null when the phone can't tell (the check is then skipped).
+     * Android keeps the choice as the "mock location" app-op of that app, so every installed app
+     * that asks for ACCESS_MOCK_LOCATION is checked (needs QUERY_ALL_PACKAGES to see them).
+     */
+    @Suppress("DEPRECATION") // old APIs are only used on the old Android versions they belong to
+    private fun mockLocationApp(): String? =
+        try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                // Android 5: one on/off switch "Allow mock locations"
+                if (Settings.Secure.getString(contentResolver, Settings.Secure.ALLOW_MOCK_LOCATION) == "1") "Mock locations allowed" else ""
+            } else {
+                val ops = getSystemService(APP_OPS_SERVICE) as AppOpsManager
+                val pkgs: List<PackageInfo> =
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                        packageManager.getInstalledPackages(PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong()))
+                    else packageManager.getInstalledPackages(PackageManager.GET_PERMISSIONS)
+                var found = ""
+                for (p in pkgs) {
+                    if (p.packageName == packageName) continue
+                    if (p.requestedPermissions?.contains("android.permission.ACCESS_MOCK_LOCATION") != true) continue
+                    val app = p.applicationInfo ?: continue
+                    val mode =
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_MOCK_LOCATION, app.uid, p.packageName)
+                        else ops.checkOpNoThrow(AppOpsManager.OPSTR_MOCK_LOCATION, app.uid, p.packageName)
+                    if (mode == AppOpsManager.MODE_ALLOWED) {
+                        found = app.loadLabel(packageManager).toString().ifBlank { p.packageName }
+                        break
+                    }
+                }
+                found
+            }
+        } catch (e: Exception) {
+            null
+        }
 
     private fun open(what: String): Boolean {
         val appDetails = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))

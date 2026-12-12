@@ -98,6 +98,18 @@ battery optimisation off for the app · **battery saver off** · **"Pause app ac
 The tracking service also records `battery_saver_on/off` events, so a gap on the map has a reason.
 (Phone-state permission is not used: not needed for tracking, and Google Play treats it as sensitive.)
 
+### Fake GPS (mock location app) – not allowed
+- **Check settings** shows the app chosen in Developer options → "Select mock location app" (e.g. "Fake GPS
+  selected: Fake GPS Go") with a Fix button to Developer options.
+- **Punch In is refused** while a fake GPS app is selected or the location is fake – in the app and on the server
+  (`geo_punch_in`), so a changed app can't get round it.
+- **During duty** a fake location is **never saved** as a route point; the admin gets a "Fake GPS detected" alert
+  (at most every 10 min) and the on-duty notification shows "⚠ FAKE GPS – not recorded".
+- Punch Out still works (so nobody is stuck on duty) but a fake punch-out place is flagged.
+- Finding the chosen app needs the `QUERY_ALL_PACKAGES` permission: fine for an APK shared inside the company; on
+  Google Play it must be declared as anti-fraud use. Rooted / hacked phones can hide fake GPS – nothing can fully
+  stop that, which is why the admin's flags stay.
+
 ### Screens in the app
 - **Home**: Punch In/Out, a **tracking health** strip (green = ready; amber = something to fix → tap for the
   list: GPS on, location permission, precise location, notifications, battery saving off, internet, phone time,

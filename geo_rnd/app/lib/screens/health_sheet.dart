@@ -95,6 +95,14 @@ Future<List<HealthCheck>> runHealthChecks({
 
   // phone settings that quietly break tracking (the same things field-tracking apps like UpTeams check)
   final dev = await DeviceSettings.status();
+  if (dev.mockApp != null) {
+    out.add(HealthCheck('No fake GPS app selected', !dev.mockAppSelected,
+        problem: 'Fake GPS app selected: ${dev.mockApp}',
+        hint: 'Developer options → "Select mock location app" → choose "Nothing". '
+            'While a fake GPS app is selected you cannot punch in and no location is recorded.',
+        fixLabel: 'Open',
+        fix: () => DeviceSettings.open('developer')));
+  }
   if (dev.batterySaver != null) {
     out.add(HealthCheck('Battery saver is off', !dev.batterySaver!,
         problem: 'Battery saver is on',

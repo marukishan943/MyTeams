@@ -13,6 +13,12 @@ void main() {
   test('phone-setting checks are skipped (not shown as problems) when the phone cannot tell', () async {
     TestWidgetsFlutterBinding.ensureInitialized();
     final d = await DeviceSettings.status(); // no Android here
-    expect([d.devOptions, d.autoTime, d.batterySaver, d.unusedExempt], everyElement(isNull));
+    expect([d.devOptions, d.autoTime, d.batterySaver, d.unusedExempt, d.mockApp], everyElement(isNull));
+  });
+
+  test('a chosen fake GPS app blocks punch in; none chosen or unknown does not', () {
+    expect(const DeviceStatus(mockApp: 'Fake GPS Go').mockAppSelected, isTrue);
+    expect(const DeviceStatus(mockApp: '').mockAppSelected, isFalse);
+    expect(const DeviceStatus().mockAppSelected, isFalse);
   });
 }

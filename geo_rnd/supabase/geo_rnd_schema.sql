@@ -280,6 +280,11 @@ BEGIN
     IF EXISTS (SELECT 1 FROM geo_attendance WHERE user_id = v_uid AND out_at IS NULL) THEN
         RAISE EXCEPTION 'You are already punched in.';
     END IF;
+    -- fake GPS (mock location app): no punch in, so no tracking. Checked here too, not only in the
+    -- app, so an old or changed app can't get round it. (in_status 'mock' stays for old rows.)
+    IF coalesce(p_is_mocked, false) THEN
+        RAISE EXCEPTION 'Fake GPS detected. Developer options → "Select mock location app" → "Nothing", then punch in again.';
+    END IF;
     SELECT * INTO s FROM geo_settings WHERE id = 1;
 
     INSERT INTO geo_attendance (user_id, work_date, in_lat, in_lng, in_accuracy_m, in_status, vehicle, device_info)

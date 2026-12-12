@@ -3,7 +3,7 @@ import 'package:flutter/services.dart';
 /// Phone settings that make tracking incomplete or untrustworthy (Android only; read by
 /// MainActivity.kt). Every value is null when the phone can't tell – that check is then skipped.
 class DeviceStatus {
-  const DeviceStatus({this.devOptions, this.autoTime, this.batterySaver, this.unusedExempt});
+  const DeviceStatus({this.devOptions, this.autoTime, this.batterySaver, this.unusedExempt, this.mockApp});
 
   /// Developer options switched on (needed by every fake-GPS app)
   final bool? devOptions;
@@ -16,6 +16,12 @@ class DeviceStatus {
 
   /// Android 11+: "Pause app activity if unused" is OFF for this app (true = good)
   final bool? unusedExempt;
+
+  /// Developer options → "Select mock location app": the chosen app's name, '' = none chosen
+  final String? mockApp;
+
+  /// a fake-GPS app is chosen: punch in is refused and nothing is tracked
+  bool get mockAppSelected => mockApp != null && mockApp!.isNotEmpty;
 }
 
 class DeviceSettings {
@@ -32,6 +38,7 @@ class DeviceSettings {
         autoTime: m['autoTime'] as bool?,
         batterySaver: m['batterySaver'] as bool?,
         unusedExempt: m['unusedExempt'] as bool?,
+        mockApp: m['mockApp'] as String?,
       );
     } catch (_) {
       return const DeviceStatus(); // not Android / older build: skip these checks

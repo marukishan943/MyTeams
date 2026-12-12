@@ -1,4 +1,5 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <!-- Geo tracking R&D. Location only while punched in, via a foreground service.
          No ACCESS_BACKGROUND_LOCATION ("Allow all the time") on purpose. -->
     <uses-permission android:name="android.permission.INTERNET" />
@@ -11,6 +12,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- to find the app chosen in Developer options → "Select mock location app" (fake GPS).
+         Google Play allows this permission only with a reason: fine for a company app shared as an APK;
+         for Play, declare it as anti-fraud / security in the Play Console. -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" tools:ignore="QueryAllPackagesPermission" />
     <application
         android:label="MyTeams Geo Test"
         android:name="${applicationName}"

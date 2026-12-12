@@ -208,4 +208,16 @@ SELECT public.geo_upload(:'tok', (SELECT jsonb_agg(jsonb_build_object(
     'lat', 22.3000 + pg_temp.dlat(18 * (i % 2)), 'lng', 70.8000, 'acc', 10, 'spd', 0, 'src', 'turn')) FROM generate_series(1, 6) i)) \g /dev/null
 SELECT pg_temp.check('T17 turn points while sitting', pg_temp.km() <= 0.01, 'km=' || pg_temp.km() || ' expected 0');
 
+-- T18: punch in with a fake (mock) location is refused
+DELETE FROM public.geo_attendance WHERE user_id = '00000000-0000-0000-0000-0000000000b1';
+SELECT set_config('request.jwt.claim.sub', '00000000-0000-0000-0000-0000000000b1', false) \g /dev/null
+DO $$ BEGIN
+    PERFORM public.geo_punch_in(22.3, 70.8, 5, true);
+    RAISE EXCEPTION 'FAIL: T18 punch in with fake GPS was accepted';
+EXCEPTION WHEN raise_exception THEN
+    IF SQLERRM LIKE 'FAIL:%' THEN RAISE; END IF;
+END $$;
+SELECT pg_temp.check('T18 punch in with fake GPS refused',
+    NOT EXISTS (SELECT 1 FROM public.geo_attendance WHERE user_id = '00000000-0000-0000-0000-0000000000b1'), 'no duty opened');
+
 SELECT 'ALL ACCURACY TESTS PASSED';

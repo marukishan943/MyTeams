@@ -293,6 +293,7 @@ class TrackingHandler extends TaskHandler {
   Future<void> _onPosition(Position pos) async {
     if (_token == null || _queue == null || _filter == null) return;
     if (_isStale(pos)) return;
+    if (pos.isMocked) return _onMock(pos);
     final keep = _filter!.add(_fix(pos));
     if (keep.isEmpty) return;
     for (final (f, kind) in keep) {
@@ -303,13 +304,22 @@ class TrackingHandler extends TaskHandler {
     await _report();
   }
 
+  /// A fake (mock) location: never saved as a route point (it is not where the person is). The admin
+  /// gets a "Fake GPS detected" alert (at most every 10 min) and the notification warns the person.
+  Future<void> _onMock(Position pos) async {
+    final now = DateTime.now();
+    if (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 10)) {
+      _lastMockEvent = now;
+      await _event('mock', {'lat': pos.latitude, 'lng': pos.longitude});
+      await _upload();
+    }
+    _lastFixText = '⚠ FAKE GPS – not recorded (${_hm(now)}). Turn off the mock location app';
+    await _report();
+  }
+
   /// [src]: 'move' (~100 m), 'turn' (corner while moving) or 'still' (10-min "still here").
   Future<void> _save(Fix f, String src, String label) async {
     final now = DateTime.now();
-    if (f.mock && (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
-      _lastMockEvent = now;
-      await _event('mock', {'lat': f.lat, 'lng': f.lng});
-    }
     int? bat;
     try {
       bat = await _battery.batteryLevel;
@@ -377,7 +387,9 @@ class TrackingHandler extends TaskHandler {
             locationSettings: AndroidSettings(accuracy: LocationAccuracy.high, timeLimit: const Duration(seconds: 40)),
           );
           // the 100 m stream may have saved a point while we waited – then this one is not needed
-          if (DateTime.now().difference(_lastSavedAt) >= _heartbeat && !_isStale(pos)) {
+          if (pos.isMocked) {
+            await _onMock(pos);
+          } else if (DateTime.now().difference(_lastSavedAt) >= _heartbeat && !_isStale(pos)) {
             final f = _fix(pos);
             await _save(f, 'still', 'still here');
             _filter?.saved(f);

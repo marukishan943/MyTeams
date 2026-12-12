@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../config.dart';
+import '../device_settings.dart';
 import '../location_helper.dart';
 import '../tracking_service.dart';
 import 'health_sheet.dart';
@@ -153,8 +154,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         setState(() => _message = problem);
         return;
       }
+      // fake GPS: no punch in, no tracking (the server refuses it too)
+      final dev = await DeviceSettings.status();
+      if (dev.mockAppSelected) {
+        setState(() => _message = '⚠ Fake GPS app selected: ${dev.mockApp}.\n'
+            'Developer options → "Select mock location app" → "Nothing", then punch in again.');
+        await DeviceSettings.open('developer');
+        return;
+      }
       final pos = await _getFix();
       if (pos == null) return;
+      if (pos.isMocked) {
+        setState(() => _message = '⚠ Fake GPS detected. Turn off the fake location app '
+            '(Developer options → "Select mock location app" → "Nothing"), then punch in again.');
+        return;
+      }
       final device = await _deviceInfo();
 
       // no geofence: punch in works anywhere, location is just recorded
@@ -175,9 +189,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         maxAccM: res['max_accuracy_m'] as int,
       );
       setState(() {
-        _message = res['status'] == 'mock'
-            ? 'Punched in, but FAKE GPS was detected – flagged for admin.'
-            : 'Punched in (location ±${pos.accuracy.round()} m).';
+        _message = 'Punched in (location ±${pos.accuracy.round()} m).';
         if (started is ServiceRequestFailure) {
           _message = '${_message!}\n⚠ Tracking could not start: ${started.error}';
         }
