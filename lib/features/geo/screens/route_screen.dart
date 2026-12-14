@@ -35,7 +35,6 @@ class _RouteScreenState extends State<RouteScreen> {
   final _sheet = DraggableScrollableController();
   late DateTime _date = DateUtils.dateOnly(widget.date);
   DayRoute? _route;
-  String? _vehicle;
   bool _loading = true;
   String? _error;
   bool _mapReady = false;
@@ -74,7 +73,6 @@ class _RouteScreenState extends State<RouteScreen> {
       if (!mounted) return;
       setState(() {
         _route = r;
-        _vehicle = r.sessions.isEmpty ? null : r.sessions.first['vehicle'] as String?;
       });
       _fit();
     } catch (e) {
@@ -311,10 +309,9 @@ class _RouteScreenState extends State<RouteScreen> {
                   const SizedBox(height: 10),
                   Wrap(spacing: 6, runSpacing: 6, children: [
                     if (r.onDuty) _Chip(text: 'On duty now', color: const Color(0xFF2E7D32), icon: Icons.circle),
-                    if (_vehicle != null) _Chip(text: _vehicle!, color: cs.primary, icon: _vehicleIcon(_vehicle)),
                     if (r.gaps.isNotEmpty)
                       _Chip(text: '${r.gaps.length} tracking gap${r.gaps.length > 1 ? 's' : ''}', color: const Color(0xFFE65100), icon: Icons.signal_wifi_bad),
-                    if (r.points.any((p) => p.mock)) _Chip(text: 'Fake GPS', color: const Color(0xFFC62828), icon: Icons.gpp_bad),
+                    if (r.points.any((p) => p.mock) || r.events.any((e) => e.kind == 'mock')) _Chip(text: 'Fake GPS', color: const Color(0xFFC62828), icon: Icons.gpp_bad),
                   ]),
                   const SizedBox(height: 12),
                   SizedBox(
@@ -353,7 +350,6 @@ class _RouteScreenState extends State<RouteScreen> {
                   item: r.timeline[i],
                   first: i == 0,
                   last: i == r.timeline.length - 1,
-                  vehicle: _vehicle,
                   onTap: () => _focus(r.timeline[i].lat, r.timeline[i].lng),
                 ),
               )
@@ -383,11 +379,6 @@ class _RouteScreenState extends State<RouteScreen> {
       );
 }
 
-IconData _vehicleIcon(String? v) => switch (v) {
-      'Bike' => Icons.two_wheeler,
-      'Car' => Icons.directions_car,
-      _ => Icons.route,
-    };
 
 // ------------------------------------------------------------------ small widgets
 
@@ -461,10 +452,9 @@ void _copyCoords(BuildContext context, double lat, double lng) {
 }
 
 class _TimelineTile extends StatelessWidget {
-  const _TimelineTile({required this.item, required this.first, required this.last, required this.vehicle, required this.onTap});
+  const _TimelineTile({required this.item, required this.first, required this.last, required this.onTap});
   final TimelineItem item;
   final bool first, last;
-  final String? vehicle;
   final VoidCallback onTap;
 
   @override
@@ -501,7 +491,7 @@ class _TimelineTile extends StatelessWidget {
       case TimelineKind.travel:
         travel = true;
         color = cs.outline;
-        icon = _vehicleIcon(vehicle);
+        icon = Icons.route;
         title = 'Travelled ${fmtKm(item.km ?? 0)} km';
         sub = '${_hm(item.t)} – ${_hm(item.tEnd!)} · ${fmtDuration(item.tEnd!.difference(item.t))}';
       case TimelineKind.event:

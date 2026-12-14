@@ -45,7 +45,11 @@ CREATE TABLE public.companies (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), na
 CREATE TABLE public.platform_admins (email text PRIMARY KEY);
 CREATE TABLE public.team_users (id text PRIMARY KEY DEFAULT gen_random_uuid()::text, company_id uuid REFERENCES public.companies(id),
   first_name text NOT NULL, last_name text NOT NULL DEFAULT '', email text NOT NULL, role text NOT NULL DEFAULT 'Staff',
-  reporting_head text DEFAULT 'Admin', location_tracking boolean NOT NULL DEFAULT true, is_active boolean NOT NULL DEFAULT true, permissions jsonb DEFAULT '{}');
+  reporting_head text DEFAULT 'Admin', location_tracking boolean NOT NULL DEFAULT true, is_active boolean NOT NULL DEFAULT true, permissions jsonb DEFAULT '{}',
+  mobile text, designation text);
+CREATE TABLE public.leads (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, name text NOT NULL, company text DEFAULT '', lat_long text DEFAULT '');
+CREATE TABLE public.lead_visits (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, lead_id uuid, user_id uuid, staff_name text,
+  purpose text, date timestamptz, start_time timestamptz, end_time timestamptz, subject text);
 CREATE TABLE public.roles (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, name text, access text, permissions jsonb);
 CREATE TABLE public.company_settings (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, company_name text, brand_name text, created_at timestamptz DEFAULT now());
 `);
@@ -117,6 +121,18 @@ const sitting = [...Array(18)].map((_, i) => ({ t: new Date(t0 + 330000 + i * 20
 const up3 = (await as(null, () => one(`SELECT geo_upload($1, $2::jsonb, '[]', now()) AS r`, [pin.upload_token, JSON.stringify(sitting)]))).r;
 ok(Math.abs(Number(up3.km) - Number(up.km)) < 0.01, `sitting with GPS wobble adds no km (still ${up3.km})`);
 
+console.log('\n4b. Fake GPS (design rules)');
+ok(/fake GPS/.test(await err(as('mgr@a', () => q(`SELECT geo_punch_in(22.3, 70.8, 8, true, NULL, NULL)`)))), 'punch in refused while a fake GPS app is on');
+ok((await one(`SELECT count(*)::int AS n FROM geo_attendance WHERE staff_id = $1`, [id['mgr@a']])).n === 0, 'no attendance row created for the refused punch in');
+const fake = [1, 2].map((i) => ({ t: new Date(t0 + 300000 + i * 1000).toISOString(), lat: 22.5, lng: 70.5, acc: 3, mock: true, src: 'move' }));
+const up4 = (await as(null, () => one(`SELECT geo_upload($1, $2::jsonb, '[]', now()) AS r`, [pin.upload_token, JSON.stringify(fake)]))).r;
+ok(up4.ok && up4.points === 0, 'fake GPS points are not recorded');
+ok((await one(`SELECT count(*)::int AS n FROM geo_events WHERE kind = 'mock'`)).n === 1, 'one fake GPS alert recorded instead');
+ok((await one(`SELECT count(*)::int AS n FROM geo_points WHERE lat = 22.5`)).n === 0, 'no fake location in the database');
+ok(!('ta_rates' in st.settings) && st.settings.late_after === '09:30', 'no allowance setting; late after 09:30');
+await q(`INSERT INTO leads (company_id, name, company, lat_long) VALUES ($1, 'Lead One', 'Shree Ganesh Traders', '22.3090, 70.8001')`, [A]);
+await q(`INSERT INTO lead_visits (company_id, lead_id, staff_name, purpose, date, start_time) SELECT $1, id, 'Sonu Staff', 'Visit', now(), now() - interval '20 minutes' FROM leads`, [A]);
+
 console.log('\n5. Who sees what');
 const ids = (rows) => rows.map((r) => r.staff_id).sort();
 ok((await as('s1@a', () => q(`SELECT staff_id FROM geo_attendance`))).every((r) => r.staff_id === id['s1@a']), 'staff sees only own attendance');
@@ -131,6 +147,11 @@ const route = (await as('mgr@a', () => one(`SELECT geo_day_route($1, (now() AT T
 ok(route.length === 1 && route[0].points.length >= 11 && !('upload_token' in route[0].attendance), 'manager opens team route (no upload token in it)');
 const live = (await as('admin@a', () => one(`SELECT geo_live_staff() AS r`))).r;
 ok(live.length === 2 && live.every((x) => x.lat), 'admin live map: 2 on duty with last position');
+const sonuLive = live.find((x) => x.staff_id === id['s1@a']);
+ok(sonuLive.visit && sonuLive.visit.name === 'Shree Ganesh Traders' && sonuLive.mock_count === 1 && sonuLive.last_move_at, 'live map: open visit, fake GPS count, last move time');
+const visits = (await as('admin@a', () => one(`SELECT geo_day_visits($1, (now() AT TIME ZONE 'Asia/Kolkata')::date) AS r`, [id['s1@a']]))).r;
+ok(visits.length === 1 && visits[0].lead_latlng === '22.3090, 70.8001', 'day visits with the lead location');
+ok(/Not allowed/.test(await err(as('s2@a', () => q(`SELECT geo_day_visits($1, current_date)`, [id['s1@a']])))), 'staff cannot see another person visits');
 ok((await as('s1@a', () => one(`SELECT geo_live_staff() AS r`))).r.length === 1, 'staff live map: only self');
 const list = (await as('mgr@a', () => one(`SELECT geo_staff_list() AS r`))).r.map((x) => x.full_name).sort();
 ok(JSON.stringify(list) === JSON.stringify(['Meena Manager', 'Notrack Staff', 'Sonu Staff']), `manager staff list = own team (${list.join(', ')})`);
@@ -159,12 +180,45 @@ ok(m.closed === 1, 'yesterday open day auto punched out');
 ok(m.points_deleted === 1, 'point older than 60 days deleted, recent kept');
 const auto = await one(`SELECT out_auto, out_at IS NOT NULL AS closed FROM geo_attendance WHERE staff_id = $1`, [id['s2@a']]);
 ok(auto.out_auto && auto.closed, 'marked as automatic punch out');
+// a duty started after 21:00 (late duty) is not closed before its own punch in
+await as('admin@a', () => q(`SELECT geo_punch_in(22.3, 70.8, 8, false, NULL, NULL)`));
+await db.exec(`UPDATE geo_attendance SET in_at = ((now() AT TIME ZONE 'Asia/Kolkata')::date - 1 + time '21:30') AT TIME ZONE 'Asia/Kolkata',
+  work_date = (now() AT TIME ZONE 'Asia/Kolkata')::date - 1 WHERE staff_id = '${id['admin@a']}' AND out_at IS NULL`);
+await one(`SELECT geo_daily_maintenance() AS r`);
+const late = await one(`SELECT out_at, in_at, (now() AT TIME ZONE 'Asia/Kolkata')::time >= time '21:00' AS after9 FROM geo_attendance WHERE staff_id = $1`, [id['admin@a']]);
+ok(late.out_at === null ? !late.after9 : new Date(late.out_at) > new Date(late.in_at), 'late duty (punch in 21:30) is never closed before its punch in');
+await db.exec(`DELETE FROM geo_attendance WHERE staff_id = '${id['admin@a']}'`);
+
+console.log('\n8b. Attendance register, day decision, alerts, report');
+const today = (await one(`SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date::text AS d`)).d;
+const reg = (await as('admin@a', () => one(`SELECT geo_register($1::date) AS r`, [today]))).r;
+const sonuReg = reg.find((x) => x.staff_id === id['s1@a']);
+ok(sonuReg && sonuReg.sessions.length === 1 && sonuReg.sessions[0].mocks === 1 && sonuReg.sessions[0].gps_off_min > 0, 'register: Sonu with 1 fake GPS alert and GPS-off minutes');
+ok(!reg.some((x) => x.staff_id === id['s3@a']), 'register: person with tracking off and no punch is not listed');
+ok(reg.some((x) => x.staff_id === id['s2@a'] && x.sessions.length === 0), 'register: tracked person without punch today is listed (absent)');
+ok((await as('mgr@a', () => one(`SELECT geo_register($1::date) AS r`, [today]))).r.every((x) => x.staff_id !== id['s2@a']), 'register: manager sees only own team');
+ok(/Only an Admin or Manager/.test(await err(as('s2@a', () => q(`SELECT geo_review_day($1, $2::date, true)`, [id['s1@a'], today])))), 'staff cannot decide a day');
+ok(/write a note/.test(await err(as('mgr@a', () => q(`SELECT geo_review_day($1, $2::date, false, '')`, [id['s1@a'], today])))), 'not valid needs a note');
+ok((await as('mgr@a', () => one(`SELECT geo_review_day($1, $2::date, false, 'used fake GPS') AS r`, [id['s1@a'], today]))).r.ok, 'manager marks the fake-GPS day not valid');
+ok((await one(`SELECT review_status, review_note, reviewed_by FROM geo_attendance WHERE staff_id = $1`, [id['s1@a']])).reviewed_by === 'Meena Manager', 'decision stored with who decided');
+await db.exec(`UPDATE geo_attendance SET work_date = (now() AT TIME ZONE 'Asia/Kolkata')::date WHERE staff_id = '${id['s2@a']}'`);
+ok(/needs no decision/.test(await err(as('admin@a', () => q(`SELECT geo_review_day($1, $2::date, true)`, [id['s2@a'], today])))), 'a day without fake GPS needs no decision');
+const al = (await as('mgr@a', () => one(`SELECT geo_alerts($1::date, $1::date) AS r`, [today]))).r;
+ok(al.some((x) => x.kind === 'mock') && al.some((x) => x.kind === 'gps_off') && al.every((x) => x.staff_id === id['s1@a']), 'alerts: manager sees own team fake GPS + GPS off');
+const rep = (await as('admin@a', () => one(`SELECT geo_report($1::date, $1::date) AS r`, [today]))).r;
+const sonuRep = rep.find((x) => x.staff_id === id['s1@a']);
+ok(sonuRep && sonuRep.days === 1 && Number(sonuRep.km) > 1 && sonuRep.fake_days === 1 && sonuRep.not_valid_days === 1, 'report: days, km, fake GPS day, not valid day');
+const pmock = (await as('s2@a', () => one(`SELECT geo_punch_in(22.3, 70.8, 8, false, NULL, NULL) AS r`))).r;
+ok(pmock.ok, 'Ravi punches in again');
+const pout2 = (await as('s2@a', () => one(`SELECT geo_punch_out(22.9, 70.9, 5, true) AS r`))).r;
+const r2 = await one(`SELECT out_lat, out_mocked FROM geo_attendance WHERE id = $1`, [pout2.attendance_id]);
+ok(pout2.ok && r2.out_lat === null && r2.out_mocked, 'punch out with fake GPS works, the fake place is not recorded');
 
 console.log('\n9. Switch turned OFF later');
 await db.exec(`UPDATE company_settings SET feature_flags = '{"geo_tracking": false}' WHERE company_id = '${A}'`);
 ok((await as('admin@a', () => q(`SELECT * FROM geo_attendance`))).length === 0, 'data hidden while the switch is off (kept, not deleted)');
 ok((await as(null, () => one(`SELECT geo_upload($1, '[]', '[]', now()) AS r`, [pin.upload_token]))).r.error === 'disabled', 'phone uploads refused while off');
-ok((await one(`SELECT count(*)::int AS n FROM geo_attendance`)).n === 2, 'rows still in the database');
+ok((await one(`SELECT count(*)::int AS n FROM geo_attendance`)).n === 3, 'rows still in the database');
 
 console.log(`\n${passes} passed, ${fails} failed`);
 process.exit(fails ? 1 : 0);

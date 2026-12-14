@@ -168,21 +168,9 @@ export const LoginView: React.FC = () => {
         </div>
 
         <div>
-          <div className="flex items-center justify-between mb-1">
-            <label htmlFor="login-password" className="block text-xs font-semibold text-gray-700">
-              Password
-            </label>
-            <button
-              type="button"
-              onClick={() => {
-                setResetEmail(email.trim());
-                go('forgot');
-              }}
-              className={authLinkCls}
-            >
-              Forgot password?
-            </button>
-          </div>
+          <label htmlFor="login-password" className="block text-xs font-semibold text-gray-700 mb-1">
+            Password
+          </label>
           <div className="relative rounded-lg shadow-2xs">
             <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none text-gray-400">
               <Lock className="h-4 w-4" />
@@ -204,6 +192,19 @@ export const LoginView: React.FC = () => {
               aria-label={showPassword ? 'Hide password' : 'Show password'}
             >
               {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+            </button>
+          </div>
+          {/* below the password box (not above it) */}
+          <div className="flex justify-end mt-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                setResetEmail(email.trim());
+                go('forgot');
+              }}
+              className={authLinkCls}
+            >
+              Forgot password?
             </button>
           </div>
         </div>

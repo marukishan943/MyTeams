@@ -10,7 +10,8 @@ import '../../../auth/domain/repositories/auth_repository.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../auth/presentation/bloc/auth_event.dart';
 import '../../../tasks/crm_task_service.dart';
-import '../../../geo/geo_status.dart';
+import '../../../geo/geo_punch.dart';
+import '../../../geo/screens/punch_card.dart';
 import '../../data/services/dispatch_service.dart';
 import 'add_proforma_invoice_screen.dart';
 import '../bloc/sales_bloc.dart';
@@ -43,12 +44,24 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _loadGeo();
   }
 
-  /// company has GPS tracking on (web flag geo_tracking) and this person is tracked or sees their team
-  bool _showTracking = false;
+  /// GPS tracking (web flag geo_tracking): Punch card for tracked people, Geo Tracking tile for them and
+  /// for those who see their team. Nothing shows for a company with the switch off.
+  final GeoPunch _geo = GeoPunch.instance;
+  bool get _showTracking => _geo.showTile;
 
-  Future<void> _loadGeo() async {
-    final st = await GeoStatus.load();
-    if (mounted) setState(() => _showTracking = st.enabled && (st.canTrack || st.canViewTeam || st.open != null));
+  void _loadGeo() {
+    _geo.addListener(_geoChanged);
+    _geo.start();
+  }
+
+  void _geoChanged() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _geo.removeListener(_geoChanged);
+    super.dispose();
   }
 
   /// company has Tasks & Follow-ups on (web flag task_manager)
@@ -556,7 +569,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 600, minHeight: double.infinity),
           child: RefreshIndicator(
-            onRefresh: _fetchModuleVisibility,
+            onRefresh: () => Future.wait([_fetchModuleVisibility(), _geo.load()]),
             child: SingleChildScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
               child: Column(
@@ -564,7 +577,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
               children: [
                 // Welcome banner
                 _buildWelcomeBanner(context),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
+                // Punch card (GPS tracking): only for tracked people of a company with the switch on
+                if (_geo.showCard) ...[
+                  PunchCard(
+                    punch: _geo,
+                    margin: EdgeInsets.symmetric(horizontal: MediaQuery.of(context).size.width < 360 ? 12.0 : 16.0),
+                  ),
+                  const SizedBox(height: 12),
+                ] else
+                  const SizedBox(height: 4),
 
                 // Modules: only the ones the mobile app has screens for, shown when the company has the module on
                 // (web portal modules) AND the user's role has the right (Settings > Roles)
@@ -618,7 +640,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (_moduleVisibility['expenses'] != false && perms.canViewModule('expenses'))
         _DashboardItem(icon: Icons.receipt_long_outlined, label: 'Expenses', onTap: () => context.push('/expenses')),
       if (_showTracking)
-        _DashboardItem(icon: Icons.location_on_outlined, label: 'Field Tracking', onTap: () => context.push('/tracking')),
+        _DashboardItem(icon: Icons.share_location, label: 'Geo Tracking', onTap: () => context.push('/tracking'), dot: _geo.onDuty),
     ];
   }
 
@@ -793,9 +815,11 @@ class _DashboardScreenState extends State<DashboardScreen> {
             children: [
               // the count sits on the box's corner; the icon stays centred in the box
               Badge(
-                isLabelVisible: item.badge > 0,
-                label: PopNumber(item.badge > 99 ? '99+' : '${item.badge}'),
-                offset: const Offset(-4, 4),
+                isLabelVisible: item.badge > 0 || item.dot,
+                backgroundColor: item.dot && item.badge == 0 ? const Color(0xFF1E8E3E) : null,
+                smallSize: 9,
+                label: item.badge > 0 ? PopNumber(item.badge > 99 ? '99+' : '${item.badge}') : null,
+                offset: item.badge > 0 ? const Offset(-4, 4) : const Offset(-2, 2),
                 child: Container(
                   width: iconBoxSize,
                   height: iconBoxSize,
@@ -973,8 +997,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 if (_showTracking)
                   _buildDrawerTile(
-                    icon: Icons.location_on_outlined,
-                    title: 'Field Tracking',
+                    icon: Icons.share_location,
+                    title: 'Geo Tracking',
                     onTap: () {
                       Navigator.pop(context);
                       context.push('/tracking');
@@ -1168,10 +1192,14 @@ class _DashboardItem {
   /// small red count on the icon (0 = none)
   final int badge;
 
+  /// small green dot on the icon (Geo Tracking while on duty)
+  final bool dot;
+
   _DashboardItem({
     required this.icon,
     required this.label,
     required this.onTap,
     this.badge = 0,
+    this.dot = false,
   });
 }

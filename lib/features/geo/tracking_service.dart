@@ -292,6 +292,11 @@ class TrackingHandler extends TaskHandler {
   Future<void> _onPosition(Position pos) async {
     if (_token == null || _queue == null || _filter == null) return;
     if (_isStale(pos)) return;
+    // a fake GPS (mock location) app is on: the location is not recorded, only an alert is sent
+    if (pos.isMocked) {
+      await _mockSeen(pos);
+      return;
+    }
     final keep = _filter!.add(_fix(pos));
     if (keep.isEmpty) return;
     for (final (f, kind) in keep) {
@@ -303,11 +308,28 @@ class TrackingHandler extends TaskHandler {
   }
 
   /// [src]: 'move' (~100 m), 'turn' (corner while moving) or 'still' (10-min "still here").
+  /// Fake GPS seen during duty: never saved as a location; one alert per 5 minutes of use.
+  Future<void> _mockSeen(Position pos) async {
+    final now = DateTime.now();
+    if (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 5)) {
+      _lastMockEvent = now;
+      await _event('mock', {'acc': pos.accuracy.round()});
+      await _upload(force: true);
+    }
+    _lastFixText = '${_hm(now)} · fake GPS – not recorded';
+    await _report();
+  }
+
   Future<void> _save(Fix f, String src, String label) async {
     final now = DateTime.now();
-    if (f.mock && (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 30))) {
-      _lastMockEvent = now;
-      await _event('mock', {'lat': f.lat, 'lng': f.lng});
+    if (f.mock) {
+      // fake locations are never recorded (the "still here" reading can be fake too)
+      if (_lastMockEvent == null || now.difference(_lastMockEvent!) > const Duration(minutes: 5)) {
+        _lastMockEvent = now;
+        await _event('mock', {'acc': f.acc.round()});
+      }
+      _lastFixText = '${_hm(now)} · fake GPS – not recorded';
+      return;
     }
     int? bat;
     try {
@@ -481,6 +503,7 @@ class TrackingHandler extends TaskHandler {
       'gps_off': _gpsOff,
       'weak': _weak,
       'clock_off_s': _clockOffsetS,
+      'last_saved_at': _lastSavedAt.toUtc().toIso8601String(),
     });
   }
 

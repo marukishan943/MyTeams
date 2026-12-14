@@ -75,11 +75,23 @@ class _HistoryScreenState extends State<HistoryScreen> {
       final since = DateFormat('yyyy-MM-dd').format(DateTime.now().subtract(const Duration(days: _days)));
       final rows = await _db
           .from('geo_attendance')
-          .select('id, work_date, in_at, out_at, out_auto, km_total, vehicle, in_status, out_mocked')
+          .select('id, work_date, in_at, out_at, out_auto, km_total, in_status, out_mocked')
           .eq('staff_id', _userId)
           .gte('work_date', since)
           .order('in_at', ascending: false);
-      if (mounted) setState(() => _rows = List<Map<String, dynamic>>.from(rows));
+      final list = List<Map<String, dynamic>>.from(rows);
+      // fake GPS during duty is only an alert (the fake locations are not recorded)
+      final ids = list.map((r) => r['id'] as String).toList();
+      if (ids.isNotEmpty) {
+        try {
+          final ev = await _db.from('geo_events').select('attendance_id').eq('kind', 'mock').inFilter('attendance_id', ids);
+          final fake = {for (final e in ev) e['attendance_id'] as String};
+          for (final r in list) {
+            r['fake_gps'] = fake.contains(r['id']);
+          }
+        } catch (_) {}
+      }
+      if (mounted) setState(() => _rows = list);
     } catch (e) {
       if (mounted) setState(() => _error = 'Could not load history.\n$e');
     } finally {
@@ -216,7 +228,7 @@ class _DayCard extends StatelessWidget {
     final flags = <(String, Color)>[
       if (onDuty) ('On duty', const Color(0xFF2E7D32)),
       if (row['out_auto'] == true) ('Auto punch-out', const Color(0xFFE65100)),
-      if (row['in_status'] == 'mock' || row['out_mocked'] == true) ('Fake GPS', const Color(0xFFC62828)),
+      if (row['in_status'] == 'mock' || row['out_mocked'] == true || row['fake_gps'] == true) ('Fake GPS', const Color(0xFFC62828)),
     ];
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -257,7 +269,7 @@ class _DayCard extends StatelessWidget {
                 ]),
                 const SizedBox(height: 2),
                 Text(
-                  [fmtDuration((outAt ?? DateTime.now()).difference(inAt)), if (row['vehicle'] != null) row['vehicle'] as String].join(' · '),
+                  fmtDuration((outAt ?? DateTime.now()).difference(inAt)),
                   style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
                 ),
                 if (flags.isNotEmpty) ...[

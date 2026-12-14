@@ -26,7 +26,8 @@ import '../../features/expenses/expenses_screen.dart';
 import '../../features/tasks/tasks_screen.dart';
 import '../../features/crm/presentation/screens/dispatch_screen.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
-import '../../features/geo/screens/geo_home_screen.dart';
+import '../../features/geo/geo_punch.dart';
+import '../../features/geo/screens/live_tracking_screen.dart';
 
 /// Declarative routing configuration using GoRouter.
 final GoRouter appRouter = GoRouter(
@@ -169,11 +170,14 @@ final GoRouter appRouter = GoRouter(
       name: 'dispatch',
       builder: (context, state) => const DispatchScreen(),
     ),
-    // GPS tracking (company switch geo_tracking); WithForegroundTask keeps the on-duty service connected
+    // Geo Tracking tile -> Live Tracking (company switch geo_tracking); Punch In / Out is on the dashboard card.
+    // WithForegroundTask keeps the on-duty service connected.
     GoRoute(
       path: '/tracking',
       name: 'tracking',
-      builder: (context, state) => const WithForegroundTask(child: GeoHomeScreen()),
+      builder: (context, state) => WithForegroundTask(
+        child: LiveTrackingScreen(restartTracking: () => GeoPunch.instance.load()),
+      ),
     ),
   ],
 );

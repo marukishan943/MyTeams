@@ -25,7 +25,9 @@
 --     public.geo_punch_out(float8, float8, real, boolean), public.geo_day_route(text, date), public.geo_live_staff(),
 --     public.geo_my_status(), public.geo_staff_list(), public.geo_save_settings(jsonb), public.geo_daily_maintenance(),
 --     public.geo_calc_km(uuid), public.geo_clean_points(uuid), public._geo_can_view(text), public._geo_has_right(),
---     public._geo_enabled(uuid), public.geo_settings_for(uuid), public.geo_dist_m(float8, float8, float8, float8);
+--     public._geo_enabled(uuid), public.geo_settings_for(uuid), public.geo_dist_m(float8, float8, float8, float8),
+--     public.geo_register(date), public.geo_review_day(text, date, boolean, text), public.geo_alerts(date, date),
+--     public.geo_report(date, date), public.geo_day_visits(text, date), public._geo_open_visit(uuid, text);
 --   DROP TABLE IF EXISTS public.geo_events, public.geo_points, public.geo_attendance;
 --   ALTER TABLE public.company_settings DROP COLUMN IF EXISTS geo_settings;
 --   (the switch name may stay in _platform_known_flags; with the tables gone it does nothing)
@@ -65,9 +67,9 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $
                'max_accuracy_m',   50,       -- readings worse than this never count
                'road_factor',      1.02,     -- straight lines between points x this
                'auto_punch_out',   '21:00',  -- open days are closed at this time
+               'late_after',       '09:30',  -- a first punch in after this is flagged "Late in" (information only)
                'retention_days',   60,       -- raw route points kept this long
-               'timezone',         'Asia/Kolkata',
-               'ta_rates',         '{"Bike": 3.5, "Car": 9}'::jsonb)
+               'timezone',         'Asia/Kolkata')
         || coalesce((SELECT cs.geo_settings FROM public.company_settings cs
                       WHERE cs.company_id = p_company ORDER BY cs.created_at LIMIT 1), '{}'::jsonb);
 $$;
@@ -143,6 +145,12 @@ CREATE TABLE IF NOT EXISTS public.geo_attendance (
     points_used    int,
     created_at     timestamptz NOT NULL DEFAULT now()
 );
+-- A day with fake GPS during duty is decided by the Admin / Manager: valid (counts) or not valid (note required).
+-- Every other day counts as present automatically.
+ALTER TABLE public.geo_attendance ADD COLUMN IF NOT EXISTS review_status text CHECK (review_status IN ('valid', 'not_valid'));
+ALTER TABLE public.geo_attendance ADD COLUMN IF NOT EXISTS review_note text;
+ALTER TABLE public.geo_attendance ADD COLUMN IF NOT EXISTS reviewed_by text;
+ALTER TABLE public.geo_attendance ADD COLUMN IF NOT EXISTS reviewed_at timestamptz;
 CREATE UNIQUE INDEX IF NOT EXISTS geo_attendance_one_open ON public.geo_attendance (staff_id) WHERE out_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS geo_attendance_token ON public.geo_attendance (upload_token);
 CREATE INDEX IF NOT EXISTS geo_attendance_company_date ON public.geo_attendance (company_id, work_date);
@@ -327,7 +335,8 @@ BEGIN
     );
 END $$;
 
--- No geofence: works from anywhere, records time + location. Fake GPS is only flagged.
+-- No geofence: works from anywhere, records time + location. Refused while a fake GPS (mock location) app is on.
+-- p_vehicle is ignored (no vehicle choice, no allowance); it stays only so older apps keep working.
 CREATE OR REPLACE FUNCTION public.geo_punch_in(
     p_lat float8, p_lng float8, p_accuracy real, p_is_mocked boolean,
     p_vehicle text DEFAULT NULL, p_device text DEFAULT NULL)
@@ -351,6 +360,9 @@ BEGIN
     IF p_lat IS NULL OR p_lng IS NULL OR p_lat NOT BETWEEN -90 AND 90 OR p_lng NOT BETWEEN -180 AND 180 THEN
         RAISE EXCEPTION 'Location is needed to punch in.';
     END IF;
+    IF coalesce(p_is_mocked, false) THEN
+        RAISE EXCEPTION 'A fake GPS (mock location) app is on. Turn it off in Developer options, then punch in.';
+    END IF;
     IF EXISTS (SELECT 1 FROM geo_attendance WHERE staff_id = v_me.id AND out_at IS NULL) THEN
         RAISE EXCEPTION 'You are already punched in.';
     END IF;
@@ -360,8 +372,8 @@ BEGIN
                                 in_lat, in_lng, in_accuracy_m, in_status, vehicle, device_info)
     VALUES (v_me.company_id, v_me.id, trim(coalesce(v_me.first_name, '') || ' ' || coalesce(v_me.last_name, '')), auth.uid(),
             (now() AT TIME ZONE (s ->> 'timezone'))::date,
-            p_lat, p_lng, p_accuracy, CASE WHEN coalesce(p_is_mocked, false) THEN 'mock' ELSE 'ok' END,
-            nullif(trim(p_vehicle), ''), left(p_device, 200))
+            p_lat, p_lng, p_accuracy, 'ok',
+            NULL, left(p_device, 200))
     RETURNING * INTO v_att;
 
     INSERT INTO geo_points (company_id, attendance_id, staff_id, recorded_at, lat, lng, accuracy_m, is_mocked, source)
@@ -386,14 +398,22 @@ BEGIN
        AND coalesce(is_active, true) AND company_id = public.current_company_id()
      LIMIT 1;
     IF NOT FOUND THEN RAISE EXCEPTION 'Not signed in to a company.'; END IF;
-    -- punching OUT always works, even if the switch was turned off meanwhile
+    -- punching OUT always works, even if the switch was turned off meanwhile; a fake location is not recorded
     UPDATE geo_attendance
-       SET out_at = now(), out_lat = p_lat, out_lng = p_lng, out_accuracy_m = p_accuracy,
+       SET out_at = now(),
+           out_lat = CASE WHEN coalesce(p_is_mocked, false) THEN NULL ELSE p_lat END,
+           out_lng = CASE WHEN coalesce(p_is_mocked, false) THEN NULL ELSE p_lng END,
+           out_accuracy_m = CASE WHEN coalesce(p_is_mocked, false) THEN NULL ELSE p_accuracy END,
            out_mocked = coalesce(p_is_mocked, false)
      WHERE staff_id = v_me.id AND out_at IS NULL
     RETURNING * INTO v_att;
     IF NOT FOUND THEN RAISE EXCEPTION 'You are not punched in.'; END IF;
-    IF p_lat IS NOT NULL THEN
+    IF coalesce(p_is_mocked, false) THEN
+        INSERT INTO geo_events (company_id, attendance_id, staff_id, happened_at, kind, detail)
+        VALUES (v_att.company_id, v_att.id, v_att.staff_id, v_att.out_at, 'mock', '{"at": "punch_out"}')
+        ON CONFLICT DO NOTHING;
+    END IF;
+    IF p_lat IS NOT NULL AND NOT coalesce(p_is_mocked, false) THEN
         INSERT INTO geo_points (company_id, attendance_id, staff_id, recorded_at, lat, lng, accuracy_m, is_mocked, source)
         VALUES (v_att.company_id, v_att.id, v_att.staff_id, v_att.out_at, p_lat, p_lng, p_accuracy, coalesce(p_is_mocked, false), 'punch')
         ON CONFLICT DO NOTHING;
@@ -415,6 +435,8 @@ DECLARE
     v_offset_s int := 0;
     n_points int := 0;
     n_events int := 0;
+    n_mock int := 0;
+    v_mock_t timestamptz;
 BEGIN
     SELECT * INTO v_att FROM geo_attendance WHERE upload_token = p_token;
     IF NOT FOUND THEN RETURN json_build_object('ok', false, 'error', 'unknown_token'); END IF;
@@ -446,10 +468,21 @@ BEGIN
            AS x(t timestamptz, lat float8, lng float8, acc real, spd real, bat smallint, mock boolean, src text)
      WHERE x.t IS NOT NULL AND x.lat BETWEEN -90 AND 90 AND x.lng BETWEEN -180 AND 180
        AND NOT (x.lat = 0 AND x.lng = 0)
+       AND NOT coalesce(x.mock, false)          -- fake locations are never recorded (only alerted)
        AND x.t + v_shift >= v_att.in_at - interval '2 minutes'
        AND x.t + v_shift <= coalesce(v_att.out_at, now() + interval '2 minutes')
     ON CONFLICT (attendance_id, recorded_at) DO NOTHING;
     GET DIAGNOSTICS n_points = ROW_COUNT;
+
+    -- fake points in the batch: not stored; one "mock" alert unless the phone already sent one
+    SELECT count(*), min(x.t) INTO n_mock, v_mock_t
+      FROM jsonb_to_recordset(coalesce(p_points, '[]')) AS x(t timestamptz, mock boolean)
+     WHERE coalesce(x.mock, false) AND x.t IS NOT NULL;
+    IF n_mock > 0 AND NOT EXISTS (SELECT 1 FROM jsonb_to_recordset(coalesce(p_events, '[]')) AS e(kind text) WHERE e.kind = 'mock') THEN
+        INSERT INTO geo_events (company_id, attendance_id, staff_id, happened_at, kind, detail)
+        VALUES (v_att.company_id, v_att.id, v_att.staff_id, v_mock_t + v_shift, 'mock', json_build_object('points', n_mock)::jsonb)
+        ON CONFLICT DO NOTHING;
+    END IF;
 
     INSERT INTO geo_events (company_id, attendance_id, staff_id, happened_at, kind, detail)
     SELECT v_att.company_id, v_att.id, v_att.staff_id, x.t + v_shift, left(x.kind, 40), coalesce(x.detail, '{}')
@@ -466,12 +499,31 @@ BEGIN
 END $$;
 
 -- 7. Reading (app + portal) -----------------------------------------------------------
+-- an open CRM visit (lead_visits started, not ended) of this person: {"name": lead/company, "since": start}
+-- (dynamic SQL: lead_visits / leads are read only if they exist)
+CREATE OR REPLACE FUNCTION public._geo_open_visit(p_company uuid, p_name text)
+RETURNS json LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE r json;
+BEGIN
+    IF to_regclass('public.lead_visits') IS NULL OR to_regclass('public.leads') IS NULL THEN RETURN NULL; END IF;
+    EXECUTE $q$
+        SELECT json_build_object('name', coalesce(nullif(trim(l.company), ''), l.name), 'since', lv.start_time)
+          FROM public.lead_visits lv LEFT JOIN public.leads l ON l.id = lv.lead_id
+         WHERE lv.company_id = $1 AND lower(trim(lv.staff_name)) = lower(trim($2))
+           AND lv.start_time IS NOT NULL AND lv.end_time IS NULL AND lv.start_time > now() - interval '12 hours'
+         ORDER BY lv.start_time DESC LIMIT 1 $q$
+      INTO r USING p_company, p_name;
+    RETURN r;
+END $$;
+
 -- staff whose tracking the caller may see (for the staff picker): self, Admin: all, right: own team
 CREATE OR REPLACE FUNCTION public.geo_staff_list()
 RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT coalesce(json_agg(json_build_object(
                'id', t.id, 'full_name', trim(coalesce(t.first_name, '') || ' ' || coalesce(t.last_name, '')),
-               'role', t.role, 'tracking', coalesce(t.location_tracking, true), 'active', coalesce(t.is_active, true))
+               'role', t.role, 'tracking', coalesce(t.location_tracking, true), 'active', coalesce(t.is_active, true),
+               'mobile', to_jsonb(t) ->> 'mobile', 'reporting_head', to_jsonb(t) ->> 'reporting_head',
+               'designation', to_jsonb(t) ->> 'designation')
              ORDER BY lower(trim(coalesce(t.first_name, '') || ' ' || coalesce(t.last_name, '')))), '[]')
       FROM public.team_users t
      WHERE t.company_id = public.current_company_id()
@@ -483,11 +535,21 @@ CREATE OR REPLACE FUNCTION public.geo_live_staff()
 RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
     SELECT coalesce(json_agg(row_to_json(x) ORDER BY lower(x.full_name)), '[]') FROM (
         SELECT a.id AS attendance_id, a.staff_id, a.staff_name AS full_name, a.in_at, a.in_status,
-               a.vehicle, a.km_total,
+               a.in_lat, a.in_lng, a.km_total,
                lp.recorded_at AS last_at, lp.lat, lp.lng, lp.accuracy_m, lp.speed_mps, lp.battery_pct, lp.is_mocked,
+               (SELECT max(p.recorded_at) FROM geo_points p WHERE p.attendance_id = a.id AND p.source IN ('track', 'turn')) AS last_move_at,
                (SELECT count(*) FROM geo_events e WHERE e.attendance_id = a.id
-                   AND e.kind IN ('gps_off', 'mock', 'permission_lost', 'fix_failed')) AS alert_count
+                   AND e.kind IN ('gps_off', 'mock', 'permission_lost', 'fix_failed')) AS alert_count,
+               (SELECT count(*) FROM geo_events e WHERE e.attendance_id = a.id AND e.kind = 'mock') AS mock_count,
+               -- the latest state-changing event: gps_off / permission_lost not followed by gps_on = a problem now
+               (SELECT e.kind FROM geo_events e WHERE e.attendance_id = a.id
+                   AND e.kind IN ('gps_off', 'gps_on', 'permission_lost', 'service_start')
+                 ORDER BY e.happened_at DESC LIMIT 1) AS last_state,
+               to_jsonb(t) ->> 'mobile' AS mobile, to_jsonb(t) ->> 'reporting_head' AS reporting_head,
+               to_jsonb(t) ->> 'designation' AS designation,
+               public._geo_open_visit(a.company_id, a.staff_name) AS visit
           FROM geo_attendance a
+          JOIN public.team_users t ON t.id = a.staff_id
           LEFT JOIN LATERAL (SELECT * FROM geo_points p WHERE p.attendance_id = a.id
                               ORDER BY p.recorded_at DESC LIMIT 1) lp ON true
          WHERE a.out_at IS NULL
@@ -531,7 +593,7 @@ BEGIN
     IF v_company IS NULL OR NOT public.is_team_admin() THEN RAISE EXCEPTION 'Only an Admin can change tracking settings.'; END IF;
     IF NOT public._geo_enabled(v_company) THEN RAISE EXCEPTION 'Location tracking is not switched on for your company.'; END IF;
     FOR k IN SELECT jsonb_object_keys(coalesce(p, '{}'::jsonb)) LOOP
-        IF k NOT IN ('track_interval_s', 'track_min_move_m', 'max_accuracy_m', 'road_factor', 'auto_punch_out', 'retention_days', 'ta_rates') THEN
+        IF k NOT IN ('track_interval_s', 'track_min_move_m', 'max_accuracy_m', 'road_factor', 'auto_punch_out', 'late_after', 'retention_days') THEN
             RAISE EXCEPTION 'Unknown setting: %', k;
         END IF;
     END LOOP;
@@ -541,9 +603,148 @@ BEGIN
     IF p ? 'road_factor' AND (p ->> 'road_factor')::numeric NOT BETWEEN 1 AND 1.5 THEN RAISE EXCEPTION 'Road factor must be 1.00–1.50.'; END IF;
     IF p ? 'retention_days' AND (p ->> 'retention_days')::int NOT BETWEEN 7 AND 365 THEN RAISE EXCEPTION 'Keep days must be 7–365.'; END IF;
     IF p ? 'auto_punch_out' THEN PERFORM (p ->> 'auto_punch_out')::time; END IF;
+    IF p ? 'late_after' THEN PERFORM (p ->> 'late_after')::time; END IF;
     v_new := coalesce((SELECT geo_settings FROM company_settings WHERE company_id = v_company ORDER BY created_at LIMIT 1), '{}'::jsonb) || p;
     UPDATE company_settings SET geo_settings = v_new WHERE company_id = v_company;
     RETURN public.geo_settings_for(v_company);
+END $$;
+
+-- Attendance register for one date: every person the caller may see who is tracked (or punched that day),
+-- with that day's duty sessions and their warnings. Absent / present / on duty / needs decision is worked out
+-- by the screen from this. Every day counts as present automatically; only fake-GPS days need a decision.
+CREATE OR REPLACE FUNCTION public.geo_register(p_date date)
+RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    WITH ses AS (
+        SELECT a.*,
+               (SELECT count(*) FROM geo_events e WHERE e.attendance_id = a.id AND e.kind = 'mock')
+                 + (a.in_status = 'mock')::int AS mocks,
+               coalesce((SELECT round(sum(extract(epoch FROM coalesce(
+                            (SELECT min(e2.happened_at) FROM geo_events e2
+                              WHERE e2.attendance_id = a.id AND e2.kind = 'gps_on' AND e2.happened_at > e.happened_at),
+                            a.out_at, now()) - e.happened_at)) / 60)
+                           FROM geo_events e WHERE e.attendance_id = a.id AND e.kind = 'gps_off'), 0) AS gps_off_min,
+               (SELECT max(p.recorded_at) FROM geo_points p WHERE p.attendance_id = a.id) AS last_at
+          FROM geo_attendance a
+         WHERE a.work_date = p_date AND a.company_id = public.current_company_id()
+    )
+    SELECT coalesce(json_agg(x.r ORDER BY x.k), '[]') FROM (
+        SELECT lower(trim(coalesce(t.first_name, '') || ' ' || coalesce(t.last_name, ''))) AS k,
+               json_build_object(
+                   'staff_id', t.id,
+                   'full_name', trim(coalesce(t.first_name, '') || ' ' || coalesce(t.last_name, '')),
+                   'mobile', to_jsonb(t) ->> 'mobile', 'reporting_head', to_jsonb(t) ->> 'reporting_head',
+                   'designation', to_jsonb(t) ->> 'designation',
+                   'sessions', (SELECT coalesce(json_agg(json_build_object(
+                                    'id', s.id, 'in_at', s.in_at, 'in_lat', s.in_lat, 'in_lng', s.in_lng, 'in_status', s.in_status,
+                                    'out_at', s.out_at, 'out_lat', s.out_lat, 'out_lng', s.out_lng, 'out_auto', s.out_auto,
+                                    'km', s.km_total, 'mocks', s.mocks, 'gps_off_min', s.gps_off_min, 'last_at', s.last_at,
+                                    'review_status', s.review_status, 'review_note', s.review_note,
+                                    'reviewed_by', s.reviewed_by) ORDER BY s.in_at), '[]')
+                                  FROM ses s WHERE s.staff_id = t.id)) AS r
+          FROM public.team_users t
+         WHERE t.company_id = public.current_company_id()
+           AND public._geo_can_view(t.id)
+           AND ((coalesce(t.location_tracking, true) AND coalesce(t.is_active, true))
+                OR EXISTS (SELECT 1 FROM ses s WHERE s.staff_id = t.id))
+    ) x;
+$$;
+
+-- Admin / Manager decides a day with fake GPS: valid (counts) or not valid (note required).
+CREATE OR REPLACE FUNCTION public.geo_review_day(p_user text, p_date date, p_valid boolean, p_note text DEFAULT NULL)
+RETURNS json LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_me public.team_users;
+    n int;
+BEGIN
+    SELECT * INTO v_me FROM public.team_users
+     WHERE lower(email) = lower(coalesce(auth.jwt() ->> 'email', ''))
+       AND coalesce(is_active, true) AND company_id = public.current_company_id()
+     LIMIT 1;
+    IF NOT FOUND OR NOT (public.is_team_admin() OR public._geo_has_right()) OR NOT public._geo_can_view(p_user) THEN
+        RAISE EXCEPTION 'Only an Admin or Manager can decide this day.';
+    END IF;
+    IF p_user = v_me.id AND NOT public.is_team_admin() THEN
+        RAISE EXCEPTION 'You cannot decide your own day.';
+    END IF;
+    IF p_valid IS NULL THEN RAISE EXCEPTION 'Choose valid or not valid.'; END IF;
+    IF NOT p_valid AND coalesce(trim(p_note), '') = '' THEN
+        RAISE EXCEPTION 'Please write a note: why is this day not valid?';
+    END IF;
+    UPDATE geo_attendance a
+       SET review_status = CASE WHEN p_valid THEN 'valid' ELSE 'not_valid' END,
+           review_note = nullif(trim(p_note), ''),
+           reviewed_by = trim(coalesce(v_me.first_name, '') || ' ' || coalesce(v_me.last_name, '')),
+           reviewed_at = now()
+     WHERE a.staff_id = p_user AND a.work_date = p_date AND a.company_id = public.current_company_id()
+       AND (a.in_status = 'mock' OR EXISTS (SELECT 1 FROM geo_events e WHERE e.attendance_id = a.id AND e.kind = 'mock'));
+    GET DIAGNOSTICS n = ROW_COUNT;
+    IF n = 0 THEN RAISE EXCEPTION 'This day has no fake GPS, so it needs no decision.'; END IF;
+    RETURN json_build_object('ok', true, 'sessions', n);
+END $$;
+
+-- Alerts between two dates for the people the caller may see (GPS off, fake GPS, permission removed, ...).
+CREATE OR REPLACE FUNCTION public.geo_alerts(p_from date, p_to date)
+RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT coalesce(json_agg(row_to_json(x) ORDER BY x.t DESC), '[]') FROM (
+        SELECT e.id, e.happened_at AS t, e.kind, e.detail, a.staff_id, a.staff_name AS full_name, a.work_date,
+               a.id AS attendance_id, a.review_status,
+               CASE WHEN e.kind = 'gps_off' THEN
+                   (SELECT min(e2.happened_at) FROM geo_events e2
+                     WHERE e2.attendance_id = a.id AND e2.kind = 'gps_on' AND e2.happened_at > e.happened_at) END AS resolved_at
+          FROM geo_events e JOIN geo_attendance a ON a.id = e.attendance_id
+         WHERE a.company_id = public.current_company_id()
+           AND a.work_date BETWEEN p_from AND p_to
+           AND e.kind IN ('gps_off', 'mock', 'permission_lost', 'fix_failed', 'auto_punch_out', 'clock_wrong', 'reboot')
+           AND public._geo_can_view(a.staff_id)
+         ORDER BY e.happened_at DESC
+         LIMIT 500
+    ) x;
+$$;
+
+-- Report between two dates: one row per person (days, km, hours, automatic punch-outs, fake-GPS days).
+CREATE OR REPLACE FUNCTION public.geo_report(p_from date, p_to date)
+RETURNS json LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+    SELECT coalesce(json_agg(row_to_json(x) ORDER BY lower(x.full_name)), '[]') FROM (
+        SELECT a.staff_id, max(a.staff_name) AS full_name,
+               count(DISTINCT a.work_date) AS days,
+               round(sum(coalesce(a.km_total, 0)), 2) AS km,
+               round(sum(extract(epoch FROM coalesce(a.out_at, now()) - a.in_at)) / 60) AS duty_min,
+               count(*) FILTER (WHERE a.out_auto) AS auto_outs,
+               count(DISTINCT a.work_date) FILTER (WHERE a.in_status = 'mock'
+                   OR EXISTS (SELECT 1 FROM geo_events e WHERE e.attendance_id = a.id AND e.kind = 'mock')) AS fake_days,
+               count(DISTINCT a.work_date) FILTER (WHERE a.review_status = 'not_valid') AS not_valid_days
+          FROM geo_attendance a
+         WHERE a.company_id = public.current_company_id()
+           AND a.work_date BETWEEN p_from AND p_to
+           AND public._geo_can_view(a.staff_id)
+         GROUP BY a.staff_id
+    ) x;
+$$;
+
+-- CRM visits (lead_visits) of one person on one day, with the lead's saved location ("lat,lng"), so the
+-- Day route can show whether the visit happened at the lead's place.
+CREATE OR REPLACE FUNCTION public.geo_day_visits(p_user text, p_date date)
+RETURNS json LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+    v_name text;
+    v_tz text;
+    r json;
+BEGIN
+    IF NOT public._geo_can_view(p_user) THEN RAISE EXCEPTION 'Not allowed.'; END IF;
+    IF to_regclass('public.lead_visits') IS NULL OR to_regclass('public.leads') IS NULL THEN RETURN '[]'::json; END IF;
+    SELECT trim(coalesce(first_name, '') || ' ' || coalesce(last_name, '')) INTO v_name FROM public.team_users WHERE id = p_user;
+    v_tz := public.geo_settings_for(public.current_company_id()) ->> 'timezone';
+    EXECUTE $q$
+        SELECT coalesce(json_agg(json_build_object(
+                   'id', lv.id, 'start', coalesce(lv.start_time, lv.date), 'end', lv.end_time,
+                   'purpose', lv.purpose, 'subject', lv.subject,
+                   'lead_name', coalesce(nullif(trim(l.company), ''), l.name), 'lead_latlng', l.lat_long)
+                 ORDER BY coalesce(lv.start_time, lv.date)), '[]')
+          FROM public.lead_visits lv LEFT JOIN public.leads l ON l.id = lv.lead_id
+         WHERE lv.company_id = $1 AND lower(trim(lv.staff_name)) = lower($2)
+           AND (coalesce(lv.start_time, lv.date) AT TIME ZONE $3)::date = $4 $q$
+      INTO r USING public.current_company_id(), v_name, v_tz, p_date;
+    RETURN r;
 END $$;
 
 -- 8. Every 15 minutes: auto punch-out at each company's time + delete old points -----
@@ -562,6 +763,8 @@ BEGIN
     FOR a IN SELECT * FROM geo_attendance WHERE out_at IS NULL LOOP
         s := public.geo_settings_for(a.company_id);
         v_cut := (a.work_date + (s ->> 'auto_punch_out')::time) AT TIME ZONE (s ->> 'timezone');
+        -- punched in after that time (late duty): closed at the same time the next day, never before the punch in
+        IF v_cut <= a.in_at THEN v_cut := v_cut + interval '1 day'; END IF;
         CONTINUE WHEN now() < v_cut;
         SELECT lat, lng, accuracy_m INTO lp FROM geo_points
          WHERE attendance_id = a.id AND recorded_at <= v_cut ORDER BY recorded_at DESC LIMIT 1;
@@ -615,6 +818,17 @@ GRANT EXECUTE ON FUNCTION public.geo_live_staff() TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_day_route(text, date) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_save_settings(jsonb) TO authenticated;
 GRANT EXECUTE ON FUNCTION public.geo_upload(uuid, jsonb, jsonb, timestamptz) TO anon, authenticated;
+REVOKE ALL ON FUNCTION public._geo_open_visit(uuid, text) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.geo_register(date) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.geo_review_day(text, date, boolean, text) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.geo_alerts(date, date) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.geo_report(date, date) FROM PUBLIC, anon;
+REVOKE ALL ON FUNCTION public.geo_day_visits(text, date) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.geo_register(date) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.geo_review_day(text, date, boolean, text) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.geo_alerts(date, date) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.geo_report(date, date) TO authenticated;
+GRANT EXECUTE ON FUNCTION public.geo_day_visits(text, date) TO authenticated;
 
 -- 10. Optional: run maintenance every 15 minutes (needs the pg_cron extension) ---------
 -- Supabase: Database -> Extensions -> enable "pg_cron" first; if it is not on, this step is skipped.
