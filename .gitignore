@@ -54,3 +54,6 @@ app.*.map.json
 # GitHub Workflows (avoid PAT workflow scope restriction)
 .github/
 PROJECT_SUMMARY.md
+
+# screen previews from test/geo/screens_preview_test.dart (--update-goldens)
+test/geo/preview/

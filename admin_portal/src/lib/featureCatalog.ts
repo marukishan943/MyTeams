@@ -120,6 +120,19 @@ export const FEATURE_GROUPS: FeatureGroup[] = [
       },
     ],
   },
+  {
+    title: 'Field staff',
+    features: [
+      {
+        key: 'geo_tracking',
+        name: 'GPS tracking',
+        what: 'Punch In / Punch Out with GPS in the mobile app, route and km tracking while on duty, and a Field Tracking page (live map, routes, attendance). Who is tracked: the "GPS Tracking" switch per user (Settings → Users); who sees the map: Admin, and roles with "Location Tracking" ticked (Settings → Roles).',
+        impact: 'adds',
+        afterOn:
+          'Needs the database script supabase_schema_geo_tracking.sql. Ask the company to install the latest MyTeams mobile app. Turning this off later hides tracking but keeps the recorded days.',
+      },
+    ],
+  },
 ];
 
 export const ALL_FEATURES: FeatureInfo[] = FEATURE_GROUPS.flatMap((g) => g.features);

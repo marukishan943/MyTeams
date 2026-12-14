@@ -10,6 +10,7 @@ import '../../../auth/domain/repositories/auth_repository.dart';
 import '../../../auth/presentation/bloc/auth_bloc.dart';
 import '../../../auth/presentation/bloc/auth_event.dart';
 import '../../../tasks/crm_task_service.dart';
+import '../../../geo/geo_status.dart';
 import '../../data/services/dispatch_service.dart';
 import 'add_proforma_invoice_screen.dart';
 import '../bloc/sales_bloc.dart';
@@ -39,6 +40,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
   void initState() {
     super.initState();
     _fetchModuleVisibility();
+    _loadGeo();
+  }
+
+  /// company has GPS tracking on (web flag geo_tracking) and this person is tracked or sees their team
+  bool _showTracking = false;
+
+  Future<void> _loadGeo() async {
+    final st = await GeoStatus.load();
+    if (mounted) setState(() => _showTracking = st.enabled && (st.canTrack || st.canViewTeam || st.open != null));
   }
 
   /// company has Tasks & Follow-ups on (web flag task_manager)
@@ -607,6 +617,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return [
       if (_moduleVisibility['expenses'] != false && perms.canViewModule('expenses'))
         _DashboardItem(icon: Icons.receipt_long_outlined, label: 'Expenses', onTap: () => context.push('/expenses')),
+      if (_showTracking)
+        _DashboardItem(icon: Icons.location_on_outlined, label: 'Field Tracking', onTap: () => context.push('/tracking')),
     ];
   }
 
@@ -957,6 +969,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     onTap: () {
                       Navigator.pop(context);
                       context.push('/expenses');
+                    },
+                  ),
+                if (_showTracking)
+                  _buildDrawerTile(
+                    icon: Icons.location_on_outlined,
+                    title: 'Field Tracking',
+                    onTap: () {
+                      Navigator.pop(context);
+                      context.push('/tracking');
                     },
                   ),
                 // web dashboard quick actions: Add Lead · Add PI · Add Invoice

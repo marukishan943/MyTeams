@@ -103,6 +103,8 @@ interface SettingsViewProps {
   warehousesEnabled?: boolean;
   /** flag `dispatch_notify`: courier / tracking placeholders in Invoice templates */
   dispatchNotifyEnabled?: boolean;
+  /** flag `geo_tracking`: GPS tracking options (Users column + switch, Roles "Location Tracking" right) */
+  trackingEnabled?: boolean;
 }
 
 const AVAILABLE_COLUMNS = [
@@ -240,6 +242,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   templatesModuleEnabled = false,
   warehousesEnabled = false,
   dispatchNotifyEnabled = false,
+  trackingEnabled = false,
   onCrmConfigChanged,
   crmConfig = DEFAULT_CONFIG,
   currentUserEmail = '',
@@ -1042,7 +1045,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       'Email Address': u.email || 'N/A',
       'Role': u.role,
       'Reporting Head': u.reporting_head || '-',
-      'GPS Location Tracking': u.location_tracking ? 'Active' : 'Disabled',
+      ...(trackingEnabled ? { 'GPS Location Tracking': u.location_tracking ? 'Active' : 'Disabled' } : {}),
       'Account Status': u.is_active ? 'Active' : 'Inactive',
       'Last Login': u.last_login || 'N/A',
       'App / Device': u.device_info || 'Mobile App',
@@ -1978,15 +1981,17 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <option value="inactive">Inactive</option>
                     </select>
 
-                    <select
-                      value={trackingFilter}
-                      onChange={(e) => setTrackingFilter(e.target.value as typeof trackingFilter)}
-                      className="px-2.5 py-1.5 text-xs border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-1 focus:ring-[#3949ab] cursor-pointer"
-                    >
-                      <option value="all">All GPS Tracking</option>
-                      <option value="active">GPS Enabled</option>
-                      <option value="disabled">GPS Disabled</option>
-                    </select>
+                    {trackingEnabled && (
+                      <select
+                        value={trackingFilter}
+                        onChange={(e) => setTrackingFilter(e.target.value as typeof trackingFilter)}
+                        className="px-2.5 py-1.5 text-xs border border-gray-200 rounded-lg bg-white text-gray-700 focus:outline-none focus:ring-1 focus:ring-[#3949ab] cursor-pointer"
+                      >
+                        <option value="all">All GPS Tracking</option>
+                        <option value="active">GPS Enabled</option>
+                        <option value="disabled">GPS Disabled</option>
+                      </select>
+                    )}
 
                     {hasActiveFilters && (
                       <button
@@ -2022,7 +2027,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             </button>
                           </div>
                           <div className="max-h-60 overflow-y-auto space-y-0.5 pt-1">
-                            {AVAILABLE_COLUMNS.map((col) => {
+                            {AVAILABLE_COLUMNS.filter((col) => trackingEnabled || col.key !== 'location_tracking').map((col) => {
                               const isChecked = visibleColumns[col.key] ?? true;
                               return (
                                 <label
@@ -2072,7 +2077,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         {visibleColumns.email && <th className="px-4 py-3">Email</th>}
                         {visibleColumns.role && <th className="px-4 py-3">Role</th>}
                         {visibleColumns.reporting_head && <th className="px-4 py-3">Reporting Head</th>}
-                        {visibleColumns.location_tracking && <th className="px-4 py-3 text-center">GPS Tracking & Live Map</th>}
+                        {trackingEnabled && visibleColumns.location_tracking && <th className="px-4 py-3 text-center">GPS Tracking & Live Map</th>}
                         {visibleColumns.last_login && <th className="px-4 py-3">Last Login / Device</th>}
                         {visibleColumns.status && <th className="px-4 py-3 text-center">Status</th>}
                         {visibleColumns.actions && <th className="px-4 py-3 text-right">Actions</th>}
@@ -2150,7 +2155,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           {visibleColumns.reporting_head && (
                             <td className="px-4 py-3 text-gray-600 font-medium">{u.reporting_head || '—'}</td>
                           )}
-                          {visibleColumns.location_tracking && (
+                          {trackingEnabled && visibleColumns.location_tracking && (
                             <td className="px-4 py-3 text-center">
                               <div className="inline-flex items-center gap-1.5 justify-center">
                                 <button
@@ -2358,7 +2363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 <ArrowUpDown className="w-3 h-3 text-gray-400" />
                               </div>
                             </th>
-                            <th className="py-3 px-2 text-center min-w-[120px]">Location Tracking</th>
+                            {trackingEnabled && <th className="py-3 px-2 text-center min-w-[120px]">Location Tracking</th>}
                             <th className="py-3 px-2 text-center min-w-[80px]">Visits</th>
                             <th className="py-3 px-2 text-center min-w-[80px]">Tasks</th>
                             <th className="py-3 px-2 text-center min-w-[80px]">Leads</th>
@@ -2403,13 +2408,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                                 </td>
                                 <td className="py-3 px-3 text-gray-700">{role.access}</td>
                                 <td className="py-3 px-3 font-semibold text-gray-900">{userCount}</td>
-                                <td className="py-3 px-2 text-center">
-                                  {p.location_tracking ? (
-                                    <Check className="w-4 h-4 text-[#1a237e] stroke-[2.5] mx-auto" />
-                                  ) : (
-                                    <X className="w-4 h-4 text-gray-300 stroke-[2] mx-auto" />
-                                  )}
-                                </td>
+                                {trackingEnabled && (
+                                  <td className="py-3 px-2 text-center">
+                                    {p.location_tracking ? (
+                                      <Check className="w-4 h-4 text-[#1a237e] stroke-[2.5] mx-auto" />
+                                    ) : (
+                                      <X className="w-4 h-4 text-gray-300 stroke-[2] mx-auto" />
+                                    )}
+                                  </td>
+                                )}
                                 <td className="py-3 px-2 text-center">
                                   {p.visits ? (
                                     <Check className="w-4 h-4 text-[#1a237e] stroke-[2.5] mx-auto" />
@@ -2683,25 +2690,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <div className="space-y-2.5">
                     <h3 className="text-sm font-bold text-gray-900 pt-1">Permissions</h3>
 
-                    {/* 1. Location Tracking */}
-                    <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex items-center shadow-xs">
-                      <label className="flex items-center space-x-3 cursor-pointer select-none">
-                        <input
-                          type="checkbox"
-                          checked={formRolePermissions.location_tracking}
-                          onChange={(e) =>
-                            setFormRolePermissions({
-                              ...formRolePermissions,
-                              location_tracking: e.target.checked,
-                            })
-                          }
-                          className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
-                        />
-                        <span className="text-xs font-semibold text-gray-800">
-                          Location Tracking
-                        </span>
-                      </label>
-                    </div>
+                    {/* 1. Location Tracking (company flag `geo_tracking`) */}
+                    {trackingEnabled && (
+                      <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex items-center shadow-xs">
+                        <label className="flex items-center space-x-3 cursor-pointer select-none">
+                          <input
+                            type="checkbox"
+                            checked={formRolePermissions.location_tracking}
+                            onChange={(e) =>
+                              setFormRolePermissions({
+                                ...formRolePermissions,
+                                location_tracking: e.target.checked,
+                              })
+                            }
+                            className="w-4 h-4 rounded text-[#1a237e] border-gray-300"
+                          />
+                          <span>
+                            <span className="block text-xs font-semibold text-gray-800">Location Tracking</span>
+                            <span className="block text-[11px] text-gray-500">
+                              Shows Field Tracking: live map and routes of self + own reporting team (Admin: everyone)
+                            </span>
+                          </span>
+                        </label>
+                      </div>
+                    )}
 
                     {/* 2. Visits */}
                     <div className="bg-white border border-gray-200 rounded-lg px-4 py-3 flex items-center shadow-xs">
@@ -3762,7 +3774,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       {/* ======================================================== */}
       {/* MODAL 3: USER LOCATION PREVIEW MODAL                     */}
       {/* ======================================================== */}
-      {selectedLocationUser && (
+      {trackingEnabled && selectedLocationUser && (
         <div className="fixed inset-0 z-50 overflow-y-auto bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg overflow-hidden border border-gray-100 animate-in fade-in zoom-in-95 text-xs">
             <div className="p-4 bg-gradient-to-r from-[#1a237e] to-[#3949ab] text-white flex items-center justify-between">
@@ -4113,22 +4125,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
 
                     <div className="pt-3 border-t border-gray-100 space-y-2.5">
-                      <label className="flex items-center space-x-2.5 cursor-pointer p-2 rounded-lg hover:bg-gray-50 border border-gray-100">
-                        <input
-                          type="checkbox"
-                          checked={newLocationTracking}
-                          onChange={(e) => setNewLocationTracking(e.target.checked)}
-                          className="rounded text-[#3949ab] focus:ring-[#3949ab]"
-                        />
-                        <div>
-                          <span className="font-bold text-gray-800 block">
-                            Enable Real-time GPS Location Tracking
-                          </span>
-                          <span className="text-[11px] text-gray-500">
-                            Logs route history, distance traveled, and client check-in coordinates.
-                          </span>
-                        </div>
-                      </label>
+                      {trackingEnabled && (
+                        <label className="flex items-center space-x-2.5 cursor-pointer p-2 rounded-lg hover:bg-gray-50 border border-gray-100">
+                          <input
+                            type="checkbox"
+                            checked={newLocationTracking}
+                            onChange={(e) => setNewLocationTracking(e.target.checked)}
+                            className="rounded text-[#3949ab] focus:ring-[#3949ab]"
+                          />
+                          <div>
+                            <span className="font-bold text-gray-800 block">
+                              Enable GPS Location Tracking
+                            </span>
+                            <span className="text-[11px] text-gray-500">
+                              Records the route and km between Punch In and Punch Out in the mobile app.
+                            </span>
+                          </div>
+                        </label>
+                      )}
 
                       <label className="flex items-center space-x-2.5 cursor-pointer p-2 rounded-lg hover:bg-gray-50 border border-gray-100">
                         <input

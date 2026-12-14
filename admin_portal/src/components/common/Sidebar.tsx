@@ -14,6 +14,7 @@ import {
   ShieldCheck,
   ListChecks,
   MessageSquare,
+  MapPin,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import type { ModuleVisibilityConfig } from '../../types/crm';
@@ -38,6 +39,8 @@ interface SidebarProps {
   showTasks?: boolean;
   /** flag `templates_module` + the user's role has Templates ticked (Admin always): shows the Templates module */
   showTemplates?: boolean;
+  /** flag `geo_tracking` + Admin or the user's role has Location Tracking ticked: shows Field Tracking */
+  showTracking?: boolean;
   /** overdue + due-today tasks of the signed-in user, shown as a small red count */
   taskBadge?: number;
 }
@@ -52,6 +55,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   canSeePurchase = false,
   showTasks = false,
   showTemplates = false,
+  showTracking = false,
   taskBadge = 0,
 }) => {
   const { user, logout } = useAuth();
@@ -148,6 +152,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
       badge: null,
     },
     {
+      id: 'tracking',
+      label: 'Field Tracking',
+      icon: MapPin,
+      badge: null,
+    },
+    {
       id: 'reports',
       label: 'Reports & DSR',
       icon: BarChart3,
@@ -179,6 +189,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
     if (item.id === 'tasks') return showTasks;
     // Templates module: only when the company flag is on and the user's role allows it
     if (item.id === 'templates') return showTemplates;
+    // Field Tracking: only when the company flag geo_tracking is on and the user may see it
+    if (item.id === 'tracking') return showTracking;
     // platform owner only: every company, user limits, validity
     if (item.id === 'platform') return !!user?.is_platform_admin;
     // Purchase (vendors, bills, stock out): as set for the user's role in Settings → Roles

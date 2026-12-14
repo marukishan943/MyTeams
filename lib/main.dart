@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:supabase_flutter/supabase_flutter.dart' hide AuthState;
 import 'core/config/supabase_config.dart';
 import 'core/di/injection_container.dart';
@@ -8,10 +9,14 @@ import 'core/services/notification_service.dart';
 import 'core/services/supabase_keep_alive_service.dart';
 import 'features/auth/presentation/bloc/auth_bloc.dart';
 import 'features/auth/presentation/bloc/auth_state.dart';
+import 'features/geo/tracking_service.dart';
 import 'theme/app_theme.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // GPS tracking service (only runs between Punch In and Punch Out, company switch geo_tracking)
+  FlutterForegroundTask.initCommunicationPort();
+  initForegroundTask();
 
   await Supabase.initialize(
     url: SupabaseConfig.url,

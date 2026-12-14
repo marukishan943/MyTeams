@@ -19,7 +19,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 version: 1.0.0+1
 
 environment:
-  sdk: ^3.7.0
+  sdk: ^3.14.2
 
 # Dependencies specify other packages that your package needs in order to work.
 # To automatically upgrade your package dependencies to the latest versions
@@ -44,13 +44,24 @@ dependencies:
   image_picker: ^1.1.2
   pdf: ^3.11.3
   printing: ^5.14.3
-  share_plus: ^12.0.2
+  share_plus: ^13.0.0
   path_provider: ^2.1.5
   excel: ^4.0.6
   flutter_local_notifications: ^19.5.0
   timezone: ^0.10.1
   flutter_timezone: ^5.1.1
   shared_preferences: ^2.5.3
+  # GPS tracking (company switch geo_tracking): see lib/features/geo and docs/GEO_TRACKING_PLAN.md
+  geolocator: ^14.2.0
+  flutter_foreground_task: ^11.0.3
+  sqflite: ^2.4.6
+  battery_plus: ^7.1.2
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  http: ^1.6.0
+  device_info_plus: ^13.3.0
+  path: ^1.9.1
+  geocoding: ^5.1.0
 
 dev_dependencies:
   flutter_test:

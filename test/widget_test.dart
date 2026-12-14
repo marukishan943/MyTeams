@@ -3,6 +3,7 @@ import 'package:myteams/core/di/injection_container.dart';
 
 import 'package:myteams/features/auth/domain/entities/app_user.dart';
 import 'package:myteams/features/auth/domain/repositories/auth_repository.dart';
+import 'package:myteams/features/auth/presentation/bloc/auth_bloc.dart';
 import 'package:myteams/main.dart';
 
 class FakeAuthRepository implements AuthRepository {
@@ -21,6 +22,9 @@ class FakeAuthRepository implements AuthRepository {
   Future<AppUser> signUpWithEmail({required String email, required String password}) async {
     return const AppUser(id: '1', email: 'test@example.com');
   }
+
+  @override
+  Future<String?> verifyAccess() async => null;
 
   @override
   Future<void> signOut() async {}
@@ -48,6 +52,10 @@ void main() {
   setUp(() {
     if (!sl.isRegistered<AuthRepository>()) {
       sl.registerLazySingleton<AuthRepository>(() => FakeAuthRepository());
+    }
+    // the app reads AuthBloc from GetIt (main() registers it through initDI)
+    if (!sl.isRegistered<AuthBloc>()) {
+      sl.registerFactory<AuthBloc>(() => AuthBloc(authRepository: sl<AuthRepository>()));
     }
   });
 

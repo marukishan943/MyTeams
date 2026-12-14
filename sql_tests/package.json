@@ -1,0 +1,12 @@
+{
+  "name": "myteams-sql-tests",
+  "private": true,
+  "type": "module",
+  "description": "Runs a schema script on a throwaway in-process Postgres (PGlite). Never touches Supabase.",
+  "scripts": {
+    "test:geo": "node geo_tracking.test.mjs .."
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.3.0"
+  }
+}

@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useAuth } from './context/AuthContext';
 import { LoginView } from './components/auth/LoginView';
 import { ResetPasswordView } from './components/auth/ResetPasswordView';
 import { Sidebar } from './components/common/Sidebar';
+// Field Tracking loads its map library only when opened (company flag `geo_tracking`)
+const TrackingView = lazy(() => import('./components/tracking/TrackingView'));
 import { Menu } from 'lucide-react';
 import { ToastContainer, type ToastMessage } from './components/common/Toast';
 import { QuickAskBot } from './components/common/QuickAskBot';
@@ -458,6 +460,9 @@ export function App() {
   // the Purchase menu also opens for someone who has only the Warehouses right
   const canSeePurchase = canSeeAnyPurchase(purchasePerm) || warehouseAccess.view;
   const canSeeTemplates = featureFlags.templates_module === true && (isAdmin || templatePerm?.enabled === true);
+  // Field Tracking (flag `geo_tracking`): Admin, or a role with Settings → Roles → Location Tracking ticked
+  const geoTracking = featureFlags.geo_tracking === true;
+  const canSeeTracking = geoTracking && (isAdmin || rolePerms?.location_tracking === true);
   // Quick Questions: a module right from Settings → Roles (Admin always; a role saved without it gets its level's default;
   // until the role is loaded nothing extra is shown)
   const roleAllows = (m: 'leads' | 'inventory' | 'expenses' | 'invoices') => {
@@ -1362,6 +1367,7 @@ export function App() {
         onOpenModuleVisibility={() => setIsModuleModalOpen(true)}
         canSeePurchase={canSeePurchase}
         showTasks={taskManager}
+        showTracking={canSeeTracking}
         showTemplates={canSeeTemplates}
         taskBadge={taskBadge}
       />
@@ -1671,6 +1677,14 @@ export function App() {
                   }}
                 />
               )}
+              {currentTab === 'tracking' && canSeeTracking && (
+                <Suspense fallback={<div className="p-10 text-center text-sm text-gray-500">Loading map…</div>}>
+                  <TrackingView isAdmin={isAdmin} />
+                </Suspense>
+              )}
+              {currentTab === 'tracking' && !canSeeTracking && (
+                <div className="p-10 text-center text-sm text-gray-500">Field Tracking is not available for your company or role.</div>
+              )}
               {currentTab === 'templates' && !canSeeTemplates && (
                 <div className="p-10 text-center text-sm text-gray-500">Your role does not have access to the Templates module.</div>
               )}
@@ -1686,6 +1700,7 @@ export function App() {
                   templatesModuleEnabled={featureFlags.templates_module === true}
                   warehousesEnabled={multiWarehouse}
                   dispatchNotifyEnabled={featureFlags.dispatch_notify === true}
+                  trackingEnabled={geoTracking}
                   users={users}
                   onAddUser={handleAddUser}
                   onUpdateUser={handleUpdateUser}
